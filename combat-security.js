@@ -3,7 +3,7 @@ import{aurelisPrivate}from'./aurelis-privacy.js';
 import {parseAnimal,RESPAWN_MS} from './hunting-catalog.js';
 const HP={zebra:130,wildebeest:140,gazelle:45,warthog:60,ostrich:70,giraffe:240,elephant:700,lion:200,cheetah:110,hyena:100,buffalo:380,rhino:520,hippo:480,
  // 미국 대륙 맵 (2026-11-16) — nwwild.mjs 의 hp 와 같다
- bison:900,elk:420,deer:160,pronghorn:140,coyote:110,grizzly:1100,mustang:380,cattle:420,eagle:40,alligator:260};
+ bison:900,elk:420,deer:160,pronghorn:140,coyote:110,wolf:170,grizzly:1100,mustang:380,cattle:420,eagle:40,alligator:260};
 // All authorization data comes from the server ledger. The browser never supplies a grant.
 export class CombatSecurity{
  constructor({catalog,rules,account,now=Date.now}){Object.assign(this,{catalog,rules,account,now});this.lives=new Map();this.shots=new Map();this.hunts=new Map();}

@@ -4,6 +4,7 @@ import {sanitizeTierBadge} from './tier-badges.js';
 import {sanitizeSerial} from './limited-serial.js';   // 2026-11-20 한정판 뒷범퍼 시리얼
 import {CombatSecurity} from './combat-security.js';
 import {ConnectionLimits} from './connection-limits.js';
+import {AbuseGuard} from './abuse-guard.js';   // 2026-11-28 디도스 · 남용 대비 (IP 벌점 · 차단 · 과부하 때 새 접속 잠깐 막기)
 import {Bombing} from './bombing.js';
 import fs from 'node:fs';
 /* =====================================================================
@@ -38,7 +39,7 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='golf-unified-20261127-1';   // 이전 jet-20261126-1 · 2026-11-26 실시간 사건 공유 'ev' (폭발 · 차 파괴 · NPC 넘어짐)   // 이전 bp-20261121-1 · 2026-11-26 폭탄 투하 지점을 기체 앞쪽으로 (bombing.js lead)   // 2026-11-21 : 배틀패스 시즌 1 (12/1~12/28 · 30단계 · 프리미엄 ₩6,500 = 게임머니 구매 20% 할인 + 보상)
+const BUILD='guard-20261128-1';   // 2026-11-28 디도스 · 남용 대비(abuse-guard.js) · 이전 golf-unified-20261127-1 · 이전 jet-20261126-1 · 2026-11-26 실시간 사건 공유 'ev' (폭발 · 차 파괴 · NPC 넘어짐)   // 이전 bp-20261121-1 · 2026-11-26 폭탄 투하 지점을 기체 앞쪽으로 (bombing.js lead)   // 2026-11-21 : 배틀패스 시즌 1 (12/1~12/28 · 30단계 · 프리미엄 ₩6,500 = 게임머니 구매 20% 할인 + 보상)
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -92,7 +93,7 @@ const friends = new Friends();
    상태
    --------------------------------------------------------------------- */
 const rooms = new Map();
-const connectionLimits=new ConnectionLimits(),socketPeers=new WeakMap();   // roomId -> Map(id -> peer)
+const abuseGuard=new AbuseGuard(),connectionLimits=new ConnectionLimits({guard:abuseGuard}),socketPeers=new WeakMap();   // roomId -> Map(id -> peer)
 const chat = new RoomChat((roomId, message) => { const room=rooms.get(roomId); if(room)broadcast(room,message); });
 setInterval(() => chat.tick(), 50).unref();
 const sports = new Sports(rooms,send,broadcast);
@@ -131,6 +132,7 @@ const bombing=new Bombing({fleet:JSON.parse(fs.readFileSync(new URL('./economy-c
 setInterval(()=>bombing.tick(rooms),50).unref();
 setInterval(()=>{economy.heistTick();economy.fishingTick();},100).unref();
 const server = http.createServer(async (req, res) => {
+  if(abuseGuard.httpBlocked(connectionLimits.ip(req),req,res))return;
   if(await economy.handle(req,res))return;
   if (req.url === '/healthz'){ res.writeHead(200); res.end('ok'); return; }
   if (req.url === '/stats'){
@@ -140,7 +142,7 @@ const server = http.createServer(async (req, res) => {
       build: BUILD, golfRanks:1, aurelisPrivacy:1, speedRacing:1, tierBadges:1, chatReports:1, security:1, boxing:1, mma:1, billiards:1, bombing:1, bombFX:2, bombView:1800, fighterTiers:1, heists:1, motionV2:true, snapshotBackpressure:true, basketball: true, golf: true, sportsPads: true, sp: true, war: true, pvp: true, chat: true, friends: true, rank: true, bin: true, ctune: true, nearM: LIMITS.NEAR_M,
       /* 스냅샷으로 나간 양 (서버가 켜진 뒤 누적). json 은 옛 화면에 보낸 양이다. */
       snapMB: { bin: +(OUT.bin / 1048576).toFixed(2), json: +(OUT.json / 1048576).toFixed(2) },
-      snapshotSkips:OUT.skipped,economy:economy.status(),
+      snapshotSkips:OUT.skipped,economy:economy.status(),guard:abuseGuard.status(),
       rooms: [...rooms].map(([id, r]) => ({ id, players: r.size })),
       total: [...rooms.values()].reduce((a, r) => a + r.size, 0),
       uptimeSec: Math.round(process.uptime()),
@@ -195,7 +197,7 @@ wss.on('connection', (ws, req) => {
     ctune: null,                  // 탄 차 튜닝 (숫자 배열, 튜닝 샵 2026-10-08)
     uid: null, friends: new Set(),  // 로그인 확인 뒤 채운다
     seen: Date.now(),
-    count: 0, window: Date.now(),
+    count: 0, window: Date.now(), bad: 0, overSec: 0,
   };
   const leader=[...room.values()].find(p=>!aurelisPrivate(p));peer.ready=false;peer.waiting=!!leader&&!leader.ready;
   peer.connectedAt=Date.now();socketPeers.set(ws,peer);room.set(peer.id, peer);
@@ -217,12 +219,16 @@ wss.on('connection', (ws, req) => {
     peer.seen = Date.now();
     /* 초당 메시지 수 제한 — 한 명이 서버를 독차지하지 못하게 */
     const now = Date.now();
-    if (now - peer.window > 1000){ peer.window = now; peer.count = 0; }
-    if (++peer.count > LIMITS.RATE) return;
+    if (now - peer.window > 1000){ if(peer.count>LIMITS.RATE)peer.overSec=(peer.overSec||0)+1;else peer.overSec=Math.max(0,(peer.overSec||0)-1); peer.window = now; peer.count = 0; }
+    if (++peer.count > LIMITS.RATE){
+      /* 2026-11-28 : 한도를 크게 넘기거나 오래 넘기면 끊고 그 IP 에 벌점 (계속하면 10분 차단) */
+      if(peer.count===LIMITS.RATE*4||peer.overSec>=6){const ip=connectionLimits.ipOf(ws);abuseGuard.strike(ip,4);peer.overSec=0;ws.close(1008,'rate');}
+      return;
+    }
 
     let m;
     if (isBinary){ m = readUpState(buf); if (!m) return; }   // 2026-11-19 : 내 위치(s)를 32바이트 묶음으로 받는다 (JSON 의 약 1/3)
-    else { try { m = JSON.parse(buf); } catch { return; } }
+    else { try { m = JSON.parse(buf); } catch { if(++peer.bad%25===0)abuseGuard.strike(connectionLimits.ipOf(ws),2); if(peer.bad>=100)ws.close(1008,'bad'); return; } }
     if (!m || typeof m !== 'object') return;
     if(['warfx','ped','sp','pp','died','ev'].includes(m.t)&&!peer.uid)return;
 

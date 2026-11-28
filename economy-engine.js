@@ -17,6 +17,7 @@ export class EconomyError extends Error {
 const fail=(code,message,status)=>{throw new EconomyError(code,message,status);};
 const copy=x=>JSON.parse(JSON.stringify(x));
 const money=x=>Number.isSafeInteger(x)&&x>=0;
+export const NPC_PAY=Object.freeze({tip:[1,20],food:[15,30],beg:[1,100],ice:[3,10]});   // ice : 2026-11-28 아이스크림 카트 $3~10   // 2026-11-27 거리 NPC 지불 범위
 const list=x=>Array.isArray(x)?x:[];
 const owns=(a,id)=>list(a).includes(id);
 const add=(o,k,id)=>{o[k]=[...new Set([...list(o[k]),id])];};
@@ -219,6 +220,10 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   const sk=skinsV2(p),id=cmd.id,S=catalog.skins.find(k=>k.id===id);if(!S)fail('invalid-skin','없는 스킨이에요.');if((sk.stock[id]|0)<1)fail('no-skin','팔 수 있는 스킨이 없어요.',409);
   sk.stock[id]--;if(!sk.stock[id])delete sk.stock[id];if(!sk.stock[id]&&!Object.values(sk.eq).includes(id))sk.inv=list(sk.inv).filter(x=>x!==id);const reward=SKIN_SELL[S.t]|0;credit(s,reward);result={id,reward,count:sk.stock[id]|0};break;}
  case 'buy.food':{const menu=entry(catalog.menus,cmd.shop).menu,q=menu[cmd.index];if(!q)fail('unknown-item','없는 메뉴입니다.');spent=charge(s,q[1]);result={heal:q[2]||0};break;}
+ case 'npc.pay':{   // 2026-11-27 거리 NPC 에게 직접 정한 금액 : 공연 팁 $1~20 · 푸드트럭 $15~30 · 구걸 $1~100 (돈은 정수 달러)
+  const L=NPC_PAY[cmd.kind];if(!L)fail('invalid-command','거래 종류를 확인해 주세요.');const n=cmd.amount;
+  if(!Number.isSafeInteger(n)||n<L[0]||n>L[1])fail('invalid-amount','$'+L[0]+' ~ $'+L[1]+' 사이로 정해 주세요.');
+  if(s.property.cash<n)fail('insufficient-funds','잔액이 부족해요.',409);s.property.cash-=n;spent=n;result={heal:cmd.kind==='food'?Math.min(25,Math.round(n*.8)):cmd.kind==='ice'?Math.min(15,n+5):0,kind:cmd.kind,amount:n};break;}
  case 'buy.heal':spent=charge(s,catalog.healPrice);break;
  case 'buy.rental':spent=charge(s,entry(catalog.rentals,cmd.id).fee);break;
  case 'buy.fuel':{const a=asset(p,cmd.asset),K=entry(catalog.vehicles,a.r.k);if(!K.fuel)fail('unknown-item','주유할 수 없는 차량입니다.');const have=Number.isFinite(a.r.f)?a.r.f:K.fuel.capacity,amount=cmd.amount==='full'?K.fuel.capacity:cmd.amount;if(!Number.isFinite(amount)||amount<0)fail('invalid-fuel','주유량을 확인해 주세요.');const liters=Math.min(K.fuel.capacity-have,amount);spent=charge(s,Math.round(liters*20));a.r.f=have+liters;result={liters,cost:spent,capacity:K.fuel.capacity};break;}
