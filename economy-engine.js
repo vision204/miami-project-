@@ -93,7 +93,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   const t=taxiCommand(s,cmd,{now,observation,charge,fail});spent=t.spent;result={taxi:t.taxi};taxiPosition=t.position;break;
  }
  case 'flight.board':{
-  const t=airportTerminal(cmd.from),to=airportDestination(cmd.from),o=observation;
+  const t=airportTerminal(cmd.from),to=airportDestination(cmd.from,cmd.to),o=observation;
   if(!t||!to||typeof cmd.pass!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(cmd.pass))fail('flight-route','항공편을 확인해 주세요.');
   if(s.flight?.id===cmd.pass||s.flight?.pending)fail('flight-pending','이전 항공편 도착을 먼저 확인해 주세요.',409);
   if(!o||now-o.at>2500||!Number.isFinite(o.speed)||o.hp<=0||o.car||(o.flags&18)||Math.abs(o.speed)>1.5||Math.hypot(o.x-t.ticket.x,o.z-t.ticket.z)>8||Math.abs(o.y-t.y)>4)fail('flight-location','차에서 내려 공항 매표소 앞에서 구매해 주세요.',409);
