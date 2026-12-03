@@ -6,6 +6,7 @@ import {CombatSecurity} from './combat-security.js';
 import {ConnectionLimits} from './connection-limits.js';
 import {AbuseGuard} from './abuse-guard.js';   // 2026-11-28 디도스 · 남용 대비 (IP 벌점 · 차단 · 과부하 때 새 접속 잠깐 막기)
 import {Bombing} from './bombing.js';
+import {FighterFlares} from './fighter-flares.js';
 import fs from 'node:fs';
 /* =====================================================================
    MIAMI 멀티플레이 중계 서버
@@ -39,7 +40,7 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='guard-20261128-1';   // 2026-11-28 디도스 · 남용 대비(abuse-guard.js) · 이전 golf-unified-20261127-1 · 이전 jet-20261126-1 · 2026-11-26 실시간 사건 공유 'ev' (폭발 · 차 파괴 · NPC 넘어짐)   // 이전 bp-20261121-1 · 2026-11-26 폭탄 투하 지점을 기체 앞쪽으로 (bombing.js lead)   // 2026-11-21 : 배틀패스 시즌 1 (12/1~12/28 · 30단계 · 프리미엄 ₩6,500 = 게임머니 구매 20% 할인 + 보상)
+const BUILD='fighter-flares-20261203-1';
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -129,6 +130,8 @@ const speedRacing=new SpeedRacing({rooms,send,broadcast,ledger:new RaceLedger(()
 setInterval(()=>speedRacing.tick(),100).unref();
 const golfRanks=new GolfRanks(()=>economy.moderationBackend(),{send});
 const bombing=new Bombing({fleet:JSON.parse(fs.readFileSync(new URL('./economy-catalog.json',import.meta.url),'utf8')).fleet,send,broadcast,protectedPeer:p=>sports.protected(p)||economy.heistProtected(p.uid)||speedRacing.protected(p)});
+const flares = new FighterFlares();
+const fighterPrices = new Map(combat.catalog.vehicles.map(k => [k.id, k.price]));
 setInterval(()=>bombing.tick(rooms),50).unref();
 setInterval(()=>{economy.heistTick();economy.fishingTick();},100).unref();
 const server = http.createServer(async (req, res) => {
@@ -236,7 +239,7 @@ wss.on('connection', (ws, req) => {
     if (m.t === 's' && Array.isArray(m.s) && m.s.length >= 5){
       peer.s = [
         num(m.s[0], -53000, 20000),   // x (2026-11-18 미국 대륙 맵 서쪽 끝 -52,500 까지)
-        num(m.s[1], -500, 5000),      // y
+        num(m.s[1], -500, m.s[4] && combat.catalog.fleet[m.s[5]] === 'jb_vortex' ? 83886.07 : 5000), // signed 24-bit snapshot altitude
         num(m.s[2], -26000, 20000),   // z (미국 대륙 맵 북쪽 끝 -25,400 까지)
         num(m.s[3], -7, 7),           // yaw
         m.s[4] ? 1 : 0,               // 차량 탑승 여부
@@ -294,7 +297,19 @@ wss.on('connection', (ws, req) => {
       if (Math.hypot(m.o[0]-peer.s[0],m.o[1]-peer.s[1],m.o[2]-peer.s[2])>6000) return;
       if (now-(peer.fxWindow||0)>1000){peer.fxWindow=now;peer.fxCount=0;}
       if ((peer.fxCount=(peer.fxCount||0)+1)>12) return;
-      if(m.phase==='pose'){
+      if (m.phase === 'flare') {
+        if (peer.flarePending || Math.hypot(m.o[0]-peer.s[0],m.o[1]-peer.s[1],m.o[2]-peer.s[2]) > 120) return;
+        peer.flarePending = true;
+        combat.fighter(peer).then(allowed => {
+          if (!allowed || room.get(peer.id) !== peer || Date.now() - peer.stateAt > 1500 || aurelisPrivate(peer) || sports.protected(peer) || economy.heistProtected(peer.uid) || speedRacing.protected(peer)) return;
+          const price = fighterPrices.get(combat.catalog.fleet[peer.s[5]]) || 0;
+          const tier = price >= 50000000 ? 3 : price >= 30000000 ? 2 : price >= 15000000 ? 1 : 0;
+          const diverted = flares.deploy(room, peer, tier, Date.now());
+          if (!diverted) return;
+          broadcast(room, {t:'warfx', phase:'flare', id:m.id, from:peer.id, o:m.o, yaw:peer.s[3], tier});
+          for (const [from, id] of diverted) broadcast(room, {t:'warfx', phase:'divert', from, id, o:m.o, flare:m.id, defender:peer.id});
+        }).catch(()=>{}).finally(()=>{ peer.flarePending = false; });
+      } else if(m.phase==='pose'){
         if(!Array.isArray(m.pose)||m.pose.length!==5||!m.pose.every(Number.isFinite)||!peer.s[4])return;
         const pose=[num(m.pose[0],-7,7),num(m.pose[1],-.2,1.1),num(m.pose[2],0,1),num(m.pose[3],0,1),num(m.pose[4],0,1)];
         broadcastNear(room,peer,{t:'warfx',from:peer.id,phase:'pose',id:'pose',o:m.o,pose});   // 포탑 자세는 보이는 거리의 사람에게만
@@ -305,8 +320,14 @@ wss.on('connection', (ws, req) => {
         if (!vec(m.d) || !['missile','shell'].includes(m.kind)) return;
         const len=Math.hypot(...m.d);if(len<.5||len>1.5)return;
         const target=vec(m.target)&&m.target.every(v=>Math.abs(v)<55000)?m.target:null;
-        broadcast(room,{t:'warfx',from:peer.id,phase:'launch',id:m.id,kind:m.kind,o:m.o,d:m.d.map(v=>v/len),target},peer.id);
-      } else if(m.phase==='impact') broadcast(room,{t:'warfx',from:peer.id,phase:'impact',id:m.id,o:m.o},peer.id);
+        const locked = target && m.kind === 'missile' && Number.isInteger(m.lock) && m.lock !== peer.id ? room.get(m.lock) : null;
+        const lock = locked?.ready && !aurelisPrivate(locked) && Math.hypot(...target.map((v,i)=>v-locked.s[i])) < 180 ? locked.id : null;
+        if (lock) flares.launch(peer, m.id, locked, now);
+        broadcast(room,{t:'warfx',from:peer.id,phase:'launch',id:m.id,kind:m.kind,o:m.o,d:m.d.map(v=>v/len),target,lock},peer.id);
+      } else if(m.phase==='impact') {
+        flares.impact(peer, m.id);
+        broadcast(room,{t:'warfx',from:peer.id,phase:'impact',id:m.id,o:m.o},peer.id);
+      }
     } else if (m.t === 'ev'){
       /* 2026-11-26 실시간 사건 공유 (NETEV) : 폭발 · 차 파괴 · NPC 넘어짐. 화면 연출만 전달한다(피해 · 돈은 일으킨 사람 브라우저에서 이미 끝).
          보이는 거리(broadcastNear)의 사람에게만 · 1초에 20개까지 · 일으킨 사람 900 m 안의 사건만. */
@@ -368,9 +389,10 @@ wss.on('connection', (ws, req) => {
       peer.name = sanitizeName(m.name);
       broadcast(room, { t: 'join', id: peer.id, name: peer.name }, peer.id);
     } else if (m.t === 'hit'){
+      if (flares.wasDiverted(peer, m.shot, now)) return;
       /* Server validates authenticated weapon ownership, range/cadence and canonical damage. */
       if(sports.protected(peer)||economy.heistProtected(peer.uid)||speedRacing.protected(peer))return;
-      const target = room.get(num(m.id,0,1e9)|0);if(!target||aurelisPrivate(target)||sports.protected(target)||economy.heistProtected(target.uid)||speedRacing.protected(target)||peer.hitPending)return;peer.hitPending=true;combat.hit(peer,target,m).then(hit=>{if(hit&&room.has(peer.id)&&room.has(target.id))send(target.ws,hit);}).catch(()=>{}).finally(()=>{peer.hitPending=false;});
+      const target = room.get(num(m.id,0,1e9)|0);if(!target||aurelisPrivate(target)||sports.protected(target)||economy.heistProtected(target.uid)||speedRacing.protected(target)||peer.hitPending)return;peer.hitPending=true;combat.hit(peer,target,m).then(hit=>{if(hit&&room.has(peer.id)&&room.has(target.id)&&!flares.wasDiverted(peer,m.shot,Date.now()))send(target.ws,hit);}).catch(()=>{}).finally(()=>{peer.hitPending=false;});
     } else if (m.t === 'look' && Array.isArray(m.v)){
       /* 캐릭터 외형 : 팔레트 번호만 오간다. 값 범위를 자르고 그대로 중계한다. */
       peer.look = m.v.slice(0, 12).map(x => num(x, 0, 255) | 0);
