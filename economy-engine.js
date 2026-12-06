@@ -211,7 +211,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   const a=asset(p,cmd.asset),K=entry(catalog.vehicles,a.r.k);if(K.type!=='car')fail('unsupported-sale','이 탈것의 판매는 지원하지 않습니다.');
   const refund=saleRefund(a.r.p);a.remove();credit(s,refund);result={refund};break;
  }
- case 'buy.home':{const h=entry(catalog.homes,cmd.id);if(owns(p.homes,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p,'homes',h.id);p.cars??={};p.cars[h.id]=[];p.designs??={};p.designs[h.id]=(h.bunker?catalog.bunkerDesigns:catalog.homeDesigns)?.includes(cmd.design)?cmd.design:h.bunker?'military':'coastal';p.spawn??=h.id;break;}
+ case 'buy.home':{const h=entry(catalog.homes,cmd.id);if(owns(p.homes,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p,'homes',h.id);p.cars??={};p.cars[h.id]=[];p.designs??={};p.designs[h.id]=(h.bunker?catalog.bunkerDesigns:catalog.homeDesigns)?.includes(cmd.design)?cmd.design:h.bunker?'military':'coastal';if(!Object.hasOwn(p,'spawn')&&!p.pent?.spawn)p.spawn=h.id;break;}
  case 'buy.hangar':{const h=entry(catalog.hangars,cmd.id);p.hangars??={owned:[],planes:{},seq:0};if(owns(p.hangars.owned,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.hangars,'owned',h.id);p.hangars.planes??={};p.hangars.planes[h.id]=[];break;}
  case 'buy.penthouse':{const h=list(catalog.penthouses).find(h=>h.floor===cmd.floor)||fail('unknown-item','없는 층입니다.');p.pent??={owned:[],cars:{},rooms:{}};if(owns(p.pent.owned,h.floor))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.pent,'owned',h.floor);break;}
  case 'buy.estate':{const h=entry(catalog.estates,cmd.id);p.estates??={owned:[],theme:{}};if(owns(p.estates.owned,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.estates,'owned',h.id);p.estates.theme??={};result={estate:h.id};break;}
@@ -269,8 +269,18 @@ export function applyProgress(account,proposal,catalog,now=Date.now()){
  }
  // Missing assets are deliberately retained: a partial snapshot must not delete a purchase.
  for(const [id,design]of Object.entries(v.designs||{})){const h=catalog.homes.find(h=>h.id===id);if(h&&owns(p.homes,id)&&(h.bunker?catalog.bunkerDesigns:catalog.homeDesigns)?.includes(design)){p.designs??={};p.designs[id]=design;}}
- if(typeof v.spawn==='string'&&owns(p.homes,v.spawn))p.spawn=v.spawn;
- if(owns(p.pent?.owned,v.pent?.spawn))p.pent.spawn=v.pent.spawn;
+ const homeSpawn = typeof v.spawn==='string' && owns(p.homes,v.spawn);
+ const towerSpawn = Number.isInteger(v.pent?.spawn) && owns(p.pent?.owned,v.pent.spawn);
+ if(towerSpawn){
+  p.spawn=null;
+  p.pent.spawn=v.pent.spawn;
+ }else if(homeSpawn){
+  p.spawn=v.spawn;
+  if(p.pent)p.pent.spawn=null;
+ }else{
+  if(Object.hasOwn(v,'spawn')&&v.spawn===null)p.spawn=null;
+  if(p.pent&&v.pent&&Object.hasOwn(v.pent,'spawn')&&v.pent.spawn===null)p.pent.spawn=null;
+ }
  if(Number.isFinite(v.armor))p.armor=Math.min(p.armor||0,Math.max(0,v.armor));
  for(const [wid,r]of Object.entries(v.gunmods||{})){if(wid==='__skins')continue;const own=p.gunmods?.[wid];if(!own)continue;const e=list(r.e);if(e.length!==catalog.partSlots.length)continue;if(e.every((i,k)=>i===0||owns(own.o,catalog.partSlots[k]+':'+catalog.parts[catalog.partSlots[k]]?.[i]?.id)))own.e=e;}
  const sk=p.gunmods?.__skins;if(sk&&sk.v!==2){sk.eq??={};for(const [wid,id]of Object.entries(v.gunmods?.__skins?.eq||{}))if(owns(p.guns,wid)&&owns(sk.inv,id))sk.eq[wid]=id;skinsV2(p);}   // v2 부터 입히기는 서버 명령 skin.apply 로만
