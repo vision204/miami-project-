@@ -1,6 +1,6 @@
 import {randomUUID, randomInt} from 'node:crypto';
 import {JOBS,jobPayout,cleanJobSave} from './economy-job-core.js';
-import {TIDE,distance} from './heist-layout.js';
+import {EXCHANGE as TIDE,contractScore,distance} from './heist-layout.js';
 import{RODS,DOCKS,zoneAt,rollFish,fishById,payout}from'./fishing-catalog.js';
 import {GOLF_SETS} from './golf-items.js';
 import {GOLF_CARTS} from './golf-carts.js';
@@ -93,7 +93,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   const t=taxiCommand(s,cmd,{now,observation,charge,fail});spent=t.spent;result={taxi:t.taxi};taxiPosition=t.position;break;
  }
  case 'flight.board':{
-  const t=airportTerminal(cmd.from),to=airportDestination(cmd.from),o=observation;
+  const t=airportTerminal(cmd.from),to=airportDestination(cmd.from,cmd.to),o=observation;
   if(!t||!to||typeof cmd.pass!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(cmd.pass))fail('flight-route','항공편을 확인해 주세요.');
   if(s.flight?.id===cmd.pass||s.flight?.pending)fail('flight-pending','이전 항공편 도착을 먼저 확인해 주세요.',409);
   if(!o||now-o.at>2500||!Number.isFinite(o.speed)||o.hp<=0||o.car||(o.flags&18)||Math.abs(o.speed)>1.5||Math.hypot(o.x-t.ticket.x,o.z-t.ticket.z)>8||Math.abs(o.y-t.y)>4)fail('flight-location','차에서 내려 공항 매표소 앞에서 구매해 주세요.',409);
@@ -167,8 +167,22 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
  case 'equip.golfCart':{p.golfCart??={owned:[],equipped:'rental'};if(cmd.id!=='rental'){entry(GOLF_CARTS,cmd.id);if(!owns(p.golfCart.owned,cmd.id))fail('not-owner','구매한 골프카트만 선택할 수 있어요.',403);}p.golfCart.equipped=cmd.id;break;}
  case 'buy.golf':{const q=entry(GOLF_SETS,cmd.id);p.golf??={owned:[],equipped:'rental'};if(owns(p.golf.owned,q.id))fail('already-owned','이미 보유한 골프채 세트입니다.',409);spent=charge(s,q.price);add(p.golf,'owned',q.id);p.golf.equipped=q.id;break;}
  case 'equip.golf':{p.golf??={owned:[],equipped:'rental'};if(cmd.id!=='rental'){entry(GOLF_SETS,cmd.id);if(!owns(p.golf.owned,cmd.id))fail('not-owner','구매한 골프채만 장착할 수 있습니다.',403);}p.golf.equipped=cmd.id;break;}
- case 'heist.start':{if(typeof cmd.run!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(cmd.run))fail('invalid-heist','작업 식별자가 필요합니다.');if(s.heist?.active||s.work?.active?.expiresAt>now||s.fishing?.active?.expiresAt>now)fail('job-active','진행 중인 작업을 먼저 종료하세요.',409);if(!observation||now-observation.at>1500||observation.car||distance(observation,TIDE.start)>7||Math.abs(observation.y-TIDE.y)>2)fail('heist-location','항구 집결지에서 하차한 뒤 시작하세요.',409);s.heist={...(s.heist||{}),active:{id:cmd.run,type:TIDE.id,startedAt:now}};result={active:s.heist.active};break;}
- case 'heist.settle':{const h=s.heist||{},a=h.active;if(!a||a.id!==cmd.run){if(h.last?.id===cmd.run){result={reward:0,already:true};break;}fail('invalid-heist','진행 중인 습격이 아닙니다.',409);}let reward=0;if(cmd.completed){if(!heistProof?.valid||heistProof.id!==a.id)fail('heist-unverified','진행을 확인하지 못했어요. 다시 시도해 주세요.',409);reward=heistProof.reward;if(![TIDE.reward,TIDE.reward+10000].includes(reward))fail('heist-unverified','보상을 확인할 수 없습니다.',409);credit(s,reward);}if(cmd.completed)s.stats={...(s.stats||{}),missions:((s.stats?.missions)|0)+1};s.heist={active:null,last:{id:a.id,completed:!!cmd.completed,reward,seconds:cmd.completed?heistProof.seconds:null,at:now},best:cmd.completed?Math.min(h.best||Infinity,heistProof.seconds):h.best||null};result={reward,heist:s.heist};break;}
+ case 'heist.start':{
+  if(s.heist?.readyAt>now)fail('heist-cooldown','습격 재도전까지 '+Math.ceil((s.heist.readyAt-now)/60000)+'분 남았어요.',409);
+  if(typeof cmd.run!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(cmd.run))fail('invalid-heist','작업 식별자가 필요합니다.');if(s.heist?.active||s.work?.active?.expiresAt>now||s.fishing?.active?.expiresAt>now)fail('job-active','진행 중인 작업을 먼저 종료하세요.',409);if(!observation||now-observation.at>1500||observation.car||distance(observation,TIDE.start)>7||Math.abs(observation.y-TIDE.y)>2)fail('heist-location','거래소 집결지에서 하차한 뒤 시작하세요.',409);s.heist={...(s.heist||{}),active:{id:cmd.run,type:TIDE.id,startedAt:now}};result={active:s.heist.active};break;}
+ case 'heist.settle':{const h=s.heist||{},a=h.active;if(!a||a.id!==cmd.run){if(h.last?.id===cmd.run){result={reward:0,already:true};break;}fail('invalid-heist','진행 중인 습격이 아닙니다.',409);}const finished=heistProof?.valid&&heistProof.id===a.id;
+ const readyAt=finished?Math.min(now,heistProof.finishedAt??now)+TIDE.cooldownMs:h.readyAt||0;
+ let reward=0;if(cmd.completed){if(!heistProof?.valid||heistProof.id!==a.id)fail('heist-unverified','진행을 확인하지 못했어요. 다시 시도해 주세요.',409);reward=heistProof.reward;const score=contractScore(heistProof);
+ if(!score||reward!==score.reward||heistProof.rank!==score.rank||!Array.isArray(heistProof.splits)||heistProof.splits.length!==4||
+ !heistProof.splits.every(ms=>Number.isSafeInteger(ms)&&ms>=0)||heistProof.splits.reduce((a,b)=>a+b,0)!==heistProof.elapsed)fail('heist-unverified','보상을 확인할 수 없습니다.',409);credit(s,reward);}if(cmd.completed)s.stats={...(s.stats||{}),missions:((s.stats?.missions)|0)+1};const bests={...h.bests},detail={};
+ if(cmd.completed){
+  const {rank,elapsed,splits,entry,detections,bonus,mistakes}=heistProof;
+  Object.assign(detail,{rank,elapsed,splits,entry,detections,bonus,mistakes});
+  bests.total=Math.min(bests.total??(h.best?h.best*1000:Infinity),elapsed);
+  bests.splits=splits.map((v,i)=>Math.min(v,bests.splits?.[i]??Infinity));
+  if(entry)bests.routes={...bests.routes,[entry]:Math.min(bests.routes?.[entry]??Infinity,splits[0])};
+ }
+ s.heist={active:null,readyAt,bests,last:{...detail,id:a.id,completed:!!cmd.completed,reward,seconds:cmd.completed?heistProof.seconds:null,at:now},best:cmd.completed?Math.min(h.best||Infinity,heistProof.seconds):h.best||null};result={reward,heist:s.heist};break;}
  case 'vehicle.use':{const a=asset(p,cmd.asset);if(a.r.k!==cmd.kind)fail('forged-assets','이 차량은 사용할 수 없어요.',403);if(cmd.service!==undefined){if(cmd.service!=='chauffeur')fail('invalid-service','이동 서비스를 확인해 주세요.');const hid=a.where.startsWith('heli:')?a.where.slice(5):'',pf=aurelisPadHome(hid),home=hid&&!pf?entry(catalog.homes,hid):null;if(pf?!owns(p.pent?.owned,pf):(!home?.heli||!owns(p.homes,home.id)))fail('not-owner','소유한 펜트하우스 헬기만 이용할 수 있어요.',403);if(s.heist?.active||s.work?.active?.expiresAt>now||s.fishing?.active?.expiresAt>now)fail('service-busy','진행 중인 활동을 먼저 마쳐 주세요.',409);spent=charge(s,500);}result={asset:a.r,...(cmd.service==='chauffeur'?{service:'chauffeur',fare:500}:{})};break;}
  case 'claim.vehicle':{const K=entry(catalog.vehicles,cmd.kind);if(!K.street||!observation?.car||catalog.fleet?.[observation.kind]!==K.id||now-observation.at>5000)fail('invalid-claim','탑승을 확인하지 못했어요. 다시 시도해 주세요.',409);const g=garage(p,catalog,cmd.home,'car');if(g.a.length>=g.slots||g.bunker)fail('capacity','차고에 빈 자리가 없습니다.');const h=catalog.homes.find(h=>h.id===cmd.home);if(h&&Math.hypot(observation.x-h.x,observation.z-h.z)>100)fail('invalid-claim','내 차고 앞에서 보관해 주세요.');const r={a:uuid(),k:K.id,p:0,c:paint(cmd.color)};if(K.fuel)r.f=K.fuel.capacity;g.a.push(r);result={asset:r};break;}
  case 'redeem.coupon':{

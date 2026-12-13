@@ -30,7 +30,7 @@ export const PASS_MISSIONS={
   {id:'w-job10',ev:'job',goal:10,label:'일거리 10번 완료'},
   {id:'w-race5',ev:'race',goal:5,label:'레이스 5번 완주'},
   {id:'w-fish15',ev:'fish',goal:15,label:'물고기 15마리 낚기'},
-  {id:'w-heist2',ev:'heist',goal:2,label:'블랙 타이드 습격 2번 성공'},
+  {id:'w-heist2',ev:'heist',goal:2,label:'다이아몬드 거래소 습격 2번 성공'},
   {id:'w-hunt10',ev:'hunt',goal:10,label:'사냥 10번 수확'},
   {id:'w-cue3',ev:'cue',goal:3,label:'당구·포켓볼 3번 승리'},
   {id:'w-attend5',ev:'attend',goal:5,label:'출석 보상 5번 받기'}
