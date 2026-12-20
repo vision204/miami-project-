@@ -48,3 +48,8 @@ for(const [where,cmd,base] of [[at,order,3200000],[right,velion,12000000],[rear,
 }
 assert.throws(()=>run(null,{...order,kind:'iv_bastion',nfRim:1}),{code:'invalid-command'});
 console.log('PASS NIGHTFORGE factory wheels');
+for(const [where,cmd] of [[track,vxr],[bay,cherry],[rear,noir],[at,order],[right,velion]]){
+ assert.throws(()=>run({...where,at:now-3001},cmd,23000000),{code:'nightforge-store-only'});
+ assert.throws(()=>run({...where,y:where.y+3},cmd,23000000),{code:'nightforge-store-only'});
+}
+console.log('PASS all five stands reject stale and wrong-floor observations');
