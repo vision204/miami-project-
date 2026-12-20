@@ -1,7 +1,7 @@
 import {FOUNDERS_PATH} from './founders.js';
 import {listMail,claimMail,loadMailFile} from './mailbox.js';
 import {createHash} from 'node:crypto';
-import {applyCommand,applyProgress,migrateAccount,EconomyError} from './economy-engine.js';
+import {applyCommand,applyProgress,migrateAccount,replaceStradas,EconomyError} from './economy-engine.js';
 import {MissionMonitor} from './economy-missions.js';
 import {EconomyPlanner} from './economy-planner.js';
 import{Fishing}from'./fishing.js';
@@ -40,6 +40,10 @@ export class EconomyStore {
    if(done.exists){if(done.data().hash!==hash)throw new EconomyError('idempotency-conflict','이미 사용한 거래 식별자입니다.',409);return {account,result:done.data().result||{},replayed:true};}
    if(expired&&request.type!=='load')return {account,requiresRefresh:true};
    if(request.type==='load'){
+    if(ledger.exists&&replaceStradas(account.property)){
+     account.version++;account.updatedAt=Date.now();
+     tx.set(ref,account);tx.set(legacyRef,{save:{...(legacy.data()?.save||{}),property:account.property},economyVersion:account.version},{mergeFields:['save','economyVersion']});
+    }
     // A relay restart or a lost race result must not strand an entry fee.
     if(account.speedRace?.expiresAt<Date.now()){
      restoreCommerceSpend(account,1000,account.speedRace.paidFee||[]);delete account.speedRace;account.version++;account.updatedAt=Date.now();

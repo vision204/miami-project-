@@ -44,6 +44,11 @@ export function assetSlots(p){
  if(p.starter?.car)out.push({r:p.starter.car,where:'starter',remove:()=>p.starter.car=null});
  return out;
 }
+export function replaceStradas(p){
+ let changed=false;
+ for(const {r} of assetSlots(p))if(r.k==='tz_f10'){r.k='tz_f10_staria';changed=true;}
+ return changed;
+}
 export function migrateAccount(legacy,catalog,now=Date.now(),uuid=randomUUID){
  // Never accept a browser migration payload. Caller supplies a database snapshot.
  const p=copy(legacy?.save?.property||{cash:5000,homes:[],guns:['fists']});
@@ -52,12 +57,13 @@ export function migrateAccount(legacy,catalog,now=Date.now(),uuid=randomUUID){
  for(const [id,rows]of Object.entries(p.cars||{})){
   const match=/^aurelis-ph-(\d+)$/.exec(id);if(!match||!Array.isArray(rows))continue;
   p.pent??={owned:[],cars:{}};p.pent.cars??={};const canonical=p.pent.cars[match[1]]??=[];
-  const signature=r=>JSON.stringify([r.a??null,r.k,r.c,r.p??null,r.f??null,r.t??null]);
+  const signature=r=>JSON.stringify([r.a??null,r.k,r.c,r.p??null,r.f??null,r.t??null,r.nfRim??null]);
   const remaining=new Map();for(const r of canonical){const key=signature(r);remaining.set(key,(remaining.get(key)||0)+1);}
   for(const r of rows){const key=signature(r),n=remaining.get(key)||0;if(n)remaining.set(key,n-1);else canonical.push(r);}
   delete p.cars[id];
  }
  if(!money(p.cash))fail('migration-review','잔액 확인이 필요해요. 고객센터로 문의해 주세요.',409);
+ replaceStradas(p);
  const seen=new Set();for(const {r,where} of assetSlots(p)){
   if(!r.a||seen.has(r.a))r.a=uuid();seen.add(r.a);
   const K=catalog.vehicles.find(k=>k.id===r.k);
@@ -215,12 +221,26 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
  case 'buy.vehicle': {
   if(cmd.kind==='sv_sovrano')fail('founders-only','판매 중지 · 최초 가입자 200명 전용 차량입니다.',409);
   if(cmd.kind==='tz_lanza')fail('limited-package-only','SVR 67은 리미티드 패키지 전용 차량입니다. 현재 판매 준비 중입니다.',409);
-  const K=entry(catalog.vehicles,cmd.kind),type=K.type;if(K.sale===false)fail('not-for-sale','상점에서 판매하지 않는 차량입니다.');if(K.id==='war_drone')fail('invalid-command','드론 라이선스 구매를 이용해 주세요.');
+  const K=entry(catalog.vehicles,cmd.kind),type=K.type;
+  // Only the financial district studio sells NIGHTFORGE. Use the relay position, never client coordinates.
+  if(K.id==='nf_bastion900'||K.id==='nf_velion'||K.id==='nf_s9_noir'||K.name?.startsWith('NIGHTFORGE ')){
+   const stand=K.id==='nf_bastion900'?[-35677.986,-2854.396]:K.id==='nf_velion'?[-35671.5653,-2852.7033]:K.id==='nf_s9_noir'?[-35673.254,-2859.3223]:K.id==='nf_auvx7'?[-35666.8283,-2858.5904]:K.id==='nf_vxr1'?[-35679.2056,-2861.8528]:null;
+   const o=observation;
+   if(cmd.dealer!=='nightforge-la'||!o||![o.at,o.x,o.y,o.z].every(Number.isFinite)||
+      now-o.at>3000||o.at>now+500||o.car||!(o.hp>0)||Math.abs(o.y-50.306)>2.8||
+      !stand||Math.hypot(o.x-stand[0],o.z-stand[1])>4.15)
+     fail('nightforge-store-only','LA 금융가 NIGHTFORGE 매장 전시차 앞에서 구매해 주세요.',409);
+  }
+  if(K.sale===false)fail('not-for-sale','상점에서 판매하지 않는 차량입니다.');if(K.id==='war_drone')fail('invalid-command','드론 라이선스 구매를 이용해 주세요.');
   if(type==='boat'){p.boats??={seq:0,boats:[]};if(list(p.boats.boats).length>=200)fail('capacity','보유 한도입니다.');}
   let target;if(type==='car'||type==='plane')target=garage(p,catalog,cmd.home,type);
   if(target&&(target.a.length>=target.slots||type==='car'&&!!K.bunker!==!!target.bunker))fail('capacity','맞는 차고에 빈 자리가 없습니다.',409);
   if(type==='heli'){const pf=aurelisPadHome(cmd.home);if(pf){if(!owns(p.pent?.owned,pf))fail('not-owner','내 헬리패드가 아닙니다.',403);}else{const h=entry(catalog.homes,cmd.home);if(!owns(p.homes,cmd.home)||!h.heli)fail('not-owner','내 헬리패드가 아닙니다.',403);}p.helis??={};if(p.helis[cmd.home])fail('capacity','헬리패드가 이미 차 있습니다.',409);}
-  spent=charge(s,K.price);const r={a:uuid(),k:K.id,p:spent,c:paint(cmd.color)};if(K.fuel)r.f=K.fuel.capacity;
+  const rim=cmd.nfRim??0;
+  if(![0,1,2,3].includes(rim)||(rim&&!['nf_bastion900','nf_velion','nf_s9_noir','nf_auvx7','nf_vxr1'].includes(K.id)))fail('invalid-command','휠 옵션을 확인해 주세요.');
+  spent=charge(s,K.price+(rim?300000:0));const r={a:uuid(),k:K.id,p:spent,c:paint(cmd.color)};
+  if(rim)r.nfRim=rim;
+  if(K.fuel)r.f=K.fuel.capacity;
   if(type==='boat'){r.id='boat-'+(++p.boats.seq);r.col=r.c;p.boats.boats.push(r);}
   else if(type==='plane'){r.id='air-'+(p.hangars.seq=(p.hangars.seq||0)+1);target.a.push(r);}
   else if(type==='heli')p.helis[cmd.home]=r;else target.a.push(r);
