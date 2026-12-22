@@ -40,7 +40,7 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='nightforge-20261221-1';
+const BUILD='aeterna-20261222-1';
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -122,7 +122,8 @@ const num = (v, lo, hi) => {
 /* ---------------------------------------------------------------------
    HTTP (Render 헬스체크 + 상태 확인용)
    --------------------------------------------------------------------- */
-const economy = createEconomyHttp({allowed:ALLOWED,projectId:FB_PROJECT,huntProof:(uid,id)=>combat.huntProof(uid,id),cueProof:(uid,id)=>sports.cue.proof(uid,id),onAccount:(uid,a,cmd)=>{for(const room of rooms.values())for(const p of room.values())if(p.uid===uid){const priorArmor=p.access?.property?.armor||0;p.access=a;if(!combat.init(p).armorInitialized){p.life.armor=Math.max(0,a.property?.armor||0);p.life.armorInitialized=true;}if(cmd?.type==='buy.armor'||cmd?.type==='commerce.claim'&&(a.property.armor||0)>priorArmor){combat.init(p).armor=a.property.armor;send(p.ws,combat.snapshot(p));}else if(p.life.armor>(a.property.armor||0)){p.life.armor=a.property.armor||0;send(p.ws,combat.snapshot(p));}}},observe:uid=>{for(const room of rooms.values())for(const p of room.values())if(p.uid===uid&&p.ready&&Date.now()-(p.stateAt||0)<5000)return {x:p.s[0],y:p.s[1],z:p.s[2],car:!!p.s[4],kind:p.s[5],speed:p.s[6],flags:p.s[7],hp:p.s[9],at:p.stateAt};return null;}});
+import {npcDrop} from './npc-cash.js';
+const economy = createEconomyHttp({allowed:ALLOWED,projectId:FB_PROJECT,huntProof:(uid,id)=>combat.huntProof(uid,id),cueProof:(uid,id)=>sports.cue.proof(uid,id),onAccount:(uid,a,cmd)=>{for(const room of rooms.values())for(const p of room.values())if(p.uid===uid){const priorArmor=p.access?.property?.armor||0;p.access=a;if(!combat.init(p).armorInitialized){p.life.armor=Math.max(0,a.property?.armor||0);p.life.armorInitialized=true;}if(cmd?.type==='buy.armor'||cmd?.type==='commerce.claim'&&(a.property.armor||0)>priorArmor){combat.init(p).armor=a.property.armor;send(p.ws,combat.snapshot(p));}else if(p.life.armor>(a.property.armor||0)){p.life.armor=a.property.armor||0;send(p.ws,combat.snapshot(p));}}},observe:(uid,dropId)=>{for(const room of rooms.values())for(const p of room.values())if(p.uid===uid&&p.ready&&Date.now()-(p.stateAt||0)<5000)return {npcDrop:dropId?p.npcDrops?.get(dropId):undefined,x:p.s[0],y:p.s[1],z:p.s[2],car:!!p.s[4],kind:p.s[5],speed:p.s[6],flags:p.s[7],hp:p.s[9],at:p.stateAt};return null;}});
 const reportRepo=new FirestoreReports(()=>economy.moderationBackend()),chatReports=new ChatReports({chat,repo:reportRepo,send,peers:()=>[...rooms.values()].flatMap(r=>[...r.values()])});
 setInterval(()=>{chatReports.prune();reportRepo.cleanup().catch(()=>{});},60000).unref();
 const combat=new CombatSecurity({catalog:JSON.parse(fs.readFileSync(new URL('./economy-catalog.json',import.meta.url))),rules:JSON.parse(fs.readFileSync(new URL('./combat-catalog.json',import.meta.url))),account:uid=>economy.securityAccount(uid)});
@@ -262,6 +263,7 @@ wss.on('connection', (ws, req) => {
       if(!(peer.s[7]&128))peer.anchor=[peer.s[0],peer.s[2]];
       if(!peer.ready)peer.ready=true;
       if(!privateNow)for(const p of room.values())if(p.waiting){p.waiting=false;send(p.ws,{t:'spawn',spawn:{anchor:peer.anchor}});}
+      if((peer.s[7]&8)||(peer.s[4]&&peer.s[6]>2))peer.npcActionAt=now;
       peer.stateAt=now;economy.observe(peer.uid,peer.s);
       if(peer.uid&&peer.ws.bufferedAmount<65536&&now-(peer.heistSentAt||0)>200){peer.heistSentAt=now;const state=economy.heistState(peer.uid);if(state||peer.hadHeist){send(peer.ws,{t:'heist',state});peer.hadHeist=!!state;}}
       if(peer.uid&&peer.ws.bufferedAmount<65536&&now-(peer.fishingSentAt||0)>150){peer.fishingSentAt=now;const state=economy.fishingState(peer.uid);if(state||peer.hadFishing){send(peer.ws,{t:'fish',state});peer.hadFishing=!!state;}}
@@ -341,7 +343,7 @@ wss.on('connection', (ws, req) => {
       const d=Array.isArray(m.d)?m.d.slice(0,6).map(v=>Number.isFinite(v)?Math.round(num(v,-1000,1000)*1000)/1000:0):[];
       broadcastNear(room,peer,{t:'ev',from:peer.id,k:m.k,p:m.p.map(v=>Math.round(v*100)/100),id,d});
     } else if (m.t === 'ped'){
-      /* NPC 사망 공유 (2026-10-19) : 화면 연출만 전달한다. 돈·처치 수는 죽인 사람 브라우저에서 이미 끝났고,
+      /* NPC 사망 공유 (2026-10-19) : 화면 연출만 전달한다. 현금은 본인에게만 별도로 발급하고,
          받는 쪽은 같은 번호(결정론적 슬롯)의 NPC 를 쓰러뜨리기만 한다. 가까운 사람에게만 보낸다. */
       if(sports.protected(peer)||economy.heistProtected(peer.uid)||speedRacing.protected(peer))return;
       if (!peer.ready || (peer.s[7] & 128) || !Array.isArray(m.k) || !m.k.length) return;
@@ -352,6 +354,7 @@ wss.on('connection', (ws, req) => {
         if(!Number.isInteger(a[0])||a[0]<0||a[0]>4294967295)continue;
         if(Math.hypot(a[1]-peer.s[0],a[3]-peer.s[2])>700)continue;   // 죽인 사람 근처의 NPC 만
         if((peer.pedCount=(peer.pedCount||0)+1)>24)break;            // 1초에 24명까지
+        if(a[6]===1||a[6]===2){const drop=npcDrop(peer,a,now);if(drop)send(ws,drop);if(a[6]===2)continue;}
         out.push([a[0],Math.round(a[1]*100)/100,Math.round(num(a[2],-500,5000)*100)/100,Math.round(a[3]*100)/100,num(a[4],-5,5),num(a[5],-5,5)]);
       }
       if(out.length)broadcastNear(room,peer,{t:'ped',from:peer.id,k:out});

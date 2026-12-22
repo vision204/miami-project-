@@ -88,6 +88,7 @@ function tuneClean(t={}){const out={};for(const [k,max] of Object.entries({f:2,w
 export function tuningCost(o,n,P){let v=0;const a=o.t||{},b=n.t||{};if(n.c!==o.c)v+=P.paint;for(const k of ['f','s','l'])if((a[k]||0)!==(b[k]||0))v+=P[k][b[k]||0];if((a.w||0)!==(b.w||0))v+=P.w;for(const k of ['n','pl'])if((b[k]||'')!==(a[k]||'')&&b[k])v+=P[k];for(const k of ['e','x','b','y','u'])for(let i=(a[k]||0)+1;i<=(b[k]||0);i++)v+=P[k][i];for(const k of ['tb','ni','ap','fx'])if(b[k]&&!a[k])v+=P[k]||0;if((b.rc||0)!==(a.rc||0)&&b.rc)v+=P.rc||0;if(((b.wr||0)!==(a.wr||0)||(b.wc||0)!==(a.wc||0))&&b.wr)v+=P.wr||0;return v;}
 
 // The server accepts intents, never client totals, cash, ownership lists or paid prices.
+import {claimNpcCash} from './npc-cash.js';
 export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID,roll=n=>randomInt(n),plan=null,proof=null,huntProof=null,cueProof=null,heistProof=null,fishingProof=null,coupons={},observation=null}={}){
  if(!account||account.schema!==1)fail('invalid-account','계정 정보를 불러올 수 없습니다.',503);
  const s=copy(account),p=s.property;let spent=0,result={},flightSave=null,taxiPosition=null;
@@ -140,6 +141,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   if(R.tickets){p.gunmods??={};const sk=p.gunmods.__skins??={inv:[],eq:{},pity:0};sk.tickets??={};for(const [id,k] of Object.entries(R.tickets))sk.tickets[id]=(sk.tickets[id]|0)+k;}
   s.attendance={day:n,last:today,chain,total:(money(a.total)?a.total:0)+reward,cycles:(a.cycles|0)+(n===7?1:0),at:now};
   result={day:n,reward,tickets:R.tickets||null,chain,streakBonus:n===7&&chain,attendance:s.attendance};break;}
+ case 'npc.claim':{const reward=claimNpcCash(s,cmd.drop,observation,now,roll,fail);credit(s,reward);result={reward};break;}
  case 'cue.claim':{   // 당구 · 포켓볼 승리 보상 (2026-11-05) : 서버 테이블이 만든 승리 증빙 · 하루 횟수 · 짧은 경기 제외
   if(typeof cmd.game!=='string'||!/^[A-Za-z0-9_-]{8,64}$/.test(cmd.game))fail('invalid-cue','경기 기록을 확인해 주세요.');
   const pr=cueProof;if(!pr||pr.game!==cmd.game)fail('cue-unverified','진행을 확인하지 못했어요. 다시 시도해 주세요.',409);

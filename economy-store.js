@@ -61,7 +61,7 @@ export class EconomyStore {
    if(request.type==='save')out=applyProgress(account,request.save,this.catalog);
    else if(request.command?.type==='mail.claim')out=claimMail(account,uid,founders.data(),this.mails,this.catalog,request.command);
    else if(request.command?.type==='commerce.claim')out=claimCommerce(account,this.catalog,request.command);
-   else out=applyCommand(account,request.command,this.catalog,{plan,proof:this.missions.proof(uid,request.command?.run),heistProof:this.heists.proof(uid,request.command?.run),fishingProof:this.fishing.proof(uid,request.command?.run),huntProof:this.huntProof(uid,request.command?.animal),cueProof:request.command?.type==='cue.claim'?this.cueProof(uid,request.command?.game):null,coupons:this.coupons,observation:this.observe(uid)});
+   else out=applyCommand(account,request.command,this.catalog,{plan,proof:this.missions.proof(uid,request.command?.run),heistProof:this.heists.proof(uid,request.command?.run),fishingProof:this.fishing.proof(uid,request.command?.run),huntProof:this.huntProof(uid,request.command?.animal),cueProof:request.command?.type==='cue.claim'?this.cueProof(uid,request.command?.game):null,coupons:this.coupons,observation:this.observe(uid,request.command?.type==='npc.claim'?request.command.drop:null)});
    account=out.account;
    spendCommerce(account,out.result?.spent||0);if(before)observeCommerceAction(before,account,request.command);
    if(Buffer.byteLength(JSON.stringify(account))>750000)throw new EconomyError('account-too-large','저장할 수 없어요. 고객센터로 문의해 주세요.',409);
