@@ -40,7 +40,7 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='aeterna-20261222-1';
+const BUILD='worldjoin-20261222-1';
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -71,10 +71,10 @@ const LIMITS = {
   MSG_BYTES: 2048,      // 한 메시지 최대 크기
   RATE: 40,             // 초당 최대 메시지 수
   IDLE_MS: 25000,       // 이 시간 동안 조용하면 끊는다
-  TICK_HZ: 15,          // 스냅샷 전송 주기
+  TICK_HZ: 20,          // 스냅샷 전송 주기
   NAME_MAX: 16,
   NEAR_M: 1000,         // 이 거리 안의 사람만 스냅샷에 넣는다 (클라이언트는 900 m 까지 그린다)
-  FRIEND_EVERY: 15,     // 친구 위치는 15틱(=1초)에 한 번
+  FRIEND_EVERY: 20,     // 친구 위치는 20틱(=1초)에 한 번
 };
 
 /* ---------------------------------------------------------------------
@@ -143,7 +143,7 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.stringify({
       /* build/pvp 는 '지금 돌고 있는 서버가 새 버전인지' 확인하는 표시다.
          브라우저로 /stats 를 열어서 pvp:true 가 보이면 PvP 서버가 맞다. */
-      build: BUILD, golfRanks:1, aurelisPrivacy:1, speedRacing:1, tierBadges:1, chatReports:1, security:1, boxing:1, mma:1, billiards:1, bombing:1, bombFX:2, bombView:1800, fighterTiers:1, heists:1, motionV2:true, snapshotBackpressure:true, basketball: true, golf: true, sportsPads: true, sp: true, war: true, pvp: true, chat: true, friends: true, rank: true, bin: true, ctune: true, nearM: LIMITS.NEAR_M,
+      build: BUILD, golfRanks:1, aurelisPrivacy:1, speedRacing:1, tierBadges:1, chatReports:1, security:1, boxing:1, mma:1, billiards:1, bombing:1, bombFX:2, bombView:1800, fighterTiers:1, heists:1, worldJoin:1,motionV2:true, snapshotBackpressure:true, basketball: true, golf: true, sportsPads: true, sp: true, war: true, pvp: true, chat: true, friends: true, rank: true, bin: true, ctune: true, nearM: LIMITS.NEAR_M,
       /* 스냅샷으로 나간 양 (서버가 켜진 뒤 누적). json 은 옛 화면에 보낸 양이다. */
       snapMB: { bin: +(OUT.bin / 1048576).toFixed(2), json: +(OUT.json / 1048576).toFixed(2) },
       snapshotSkips:OUT.skipped,economy:economy.status(),guard:abuseGuard.status(),
@@ -203,10 +203,23 @@ wss.on('connection', (ws, req) => {
     seen: Date.now(),
     count: 0, window: Date.now(), bad: 0, overSec: 0,
   };
-  const leader=[...room.values()].find(p=>!aurelisPrivate(p));peer.ready=false;peer.waiting=!!leader&&!leader.ready;
+  // Only current outdoor coordinates can be used for an arrival.
+  function arrival(wait){
+    const active=[],time=Date.now();let starting=false;
+    for(const p of room.values()){
+      if(p===peer||p.ws.readyState!==1)continue;
+      if(!p.ready){if(!p.waiting&&time-p.connectedAt<12000)starting=true;continue;}
+      if(time-p.stateAt>3500||p.indoorSpawn||p.s[7]&(128|16)||aurelisPrivate(p))continue;
+      active.push([p.s[0],p.s[2]]);
+    }
+    if(!active.length)return wait&&starting?{wait:true}:{random:true};
+    const i=Math.floor(Math.random()*active.length);
+    return {anchor:active[i]};
+  }
+  const initial=arrival(true);peer.ready=false;peer.waiting=!!initial.wait;
   peer.connectedAt=Date.now();socketPeers.set(ws,peer);room.set(peer.id, peer);
 
-  send(ws, { t: 'welcome', bombing:1, upBin:1, svrSerial:1, id: peer.id, room: roomId, hz: LIMITS.TICK_HZ, spawn: !leader?{random:true}:leader.ready?{anchor:leader.anchor||[leader.s[0],leader.s[2]]}:{wait:true} });
+  send(ws, { t: 'welcome', bombing:1, upBin:1, svrSerial:1, id: peer.id, room: roomId, hz: LIMITS.TICK_HZ, spawn: initial, worldJoin:1 });
   send(ws, {t:'chat_state', messages:chat.snapshot(roomId), serverNow:Date.now()});
   /* 새로 들어온 사람에게 기존 인원의 이름을 먼저 알려준다.
      (예전에는 이걸 별도 connection 핸들러 + setTimeout 으로 했는데,
@@ -237,6 +250,11 @@ wss.on('connection', (ws, req) => {
     if(['warfx','ped','sp','pp','died','ev'].includes(m.t)&&!peer.uid)return;
 
     if(aurelisPrivate(peer)&&['hit','warfx','ped','sp','pp','died','ev','bomb','bombnpc','hunt_hit','golf','basket','boxing','cue','speedrace'].includes(m.t))return;
+    if(m.t==='arrival'&&!peer.ready&&(peer.queries||0)<3){
+      peer.queries=(peer.queries||0)+1;
+      const spawn=arrival(true);peer.waiting=!!spawn.wait;
+      send(ws,{t:'spawn',spawn});return;
+    }
     if (m.t === 's' && Array.isArray(m.s) && m.s.length >= 5){
       peer.s = [
         num(m.s[0], -53000, 20000),   // x (2026-11-18 미국 대륙 맵 서쪽 끝 -52,500 까지)
@@ -258,11 +276,16 @@ wss.on('connection', (ws, req) => {
       const privateNow=aurelisPrivate(peer);if(privateNow)peer.s[7]|=128;
       if(privateNow&&!peer.aurelisPrivate){for(const other of room.values())other.known.delete(peer.id);broadcast(room,{t:'private',id:peer.id},peer.id);}
       peer.aurelisPrivate=privateNow;
+      peer.indoorSpawn=!!(peer.s[7] & 128); // Arrival hint only. Combat still enforces verified privacy.
       combat.state(peer);
       sports.basket.place(peer);sports.boxing.place(peer);
       if(!(peer.s[7]&128))peer.anchor=[peer.s[0],peer.s[2]];
       if(!peer.ready)peer.ready=true;
-      if(!privateNow)for(const p of room.values())if(p.waiting){p.waiting=false;send(p.ws,{t:'spawn',spawn:{anchor:peer.anchor}});}
+      peer.stateAt=now;
+      for(const p of room.values())if(p.waiting){
+        p.waiting=false;
+        send(p.ws,{t:'spawn',spawn:privateNow||peer.indoorSpawn||(peer.s[7]&(128|16))?{random:true}:{anchor:peer.anchor}});
+      }
       if((peer.s[7]&8)||(peer.s[4]&&peer.s[6]>2))peer.npcActionAt=now;
       peer.stateAt=now;economy.observe(peer.uid,peer.s);
       if(peer.uid&&peer.ws.bufferedAmount<65536&&now-(peer.heistSentAt||0)>200){peer.heistSentAt=now;const state=economy.heistState(peer.uid);if(state||peer.hadHeist){send(peer.ws,{t:'heist',state});peer.hadHeist=!!state;}}
@@ -354,6 +377,13 @@ wss.on('connection', (ws, req) => {
         if(!Number.isInteger(a[0])||a[0]<0||a[0]>4294967295)continue;
         if(Math.hypot(a[1]-peer.s[0],a[3]-peer.s[2])>700)continue;   // 죽인 사람 근처의 NPC 만
         if((peer.pedCount=(peer.pedCount||0)+1)>24)break;            // 1초에 24명까지
+        if(a[6]===3||a[6]===4){
+          if(!Number.isFinite(a[7])||!peer.npcActionAt||now-peer.npcActionAt>2500)continue;
+          const hit=[a[0],a[1],num(a[2],-500,5000),a[3],num(a[4],-5,5),num(a[5],-5,5),a[6]===4?0:num(a[7],1,100)];
+          for(const p of room.values())if(p!==peer&&p.ready&&!p.indoorSpawn&&!(p.s[7]&128)&&!aurelisPrivate(p)&&p.ws.bufferedAmount<65536&&
+            (p.s[0]-a[1])**2+(p.s[2]-a[3])**2<350**2)send(p.ws,{t:'pedHit',from:peer.id,hit});
+          continue;
+        }
         if(a[6]===1||a[6]===2){const drop=npcDrop(peer,a,now);if(drop)send(ws,drop);if(a[6]===2)continue;}
         out.push([a[0],Math.round(a[1]*100)/100,Math.round(num(a[2],-500,5000)*100)/100,Math.round(a[3]*100)/100,num(a[4],-5,5),num(a[5],-5,5)]);
       }
@@ -569,6 +599,10 @@ setInterval(() => {
           if (o.id === me.id || !o.ready || aurelisPrivate(o)) continue;
           const dx = o.s[0] - me.s[0], dz = o.s[2] - me.s[2];
           if (me.ready && dx*dx + dz*dz > NEAR2) continue;
+          // Distant actors need only 5 Hz. Keep their delta baseline across skipped ticks.
+          if(me.motion && dx*dx+dz*dz>320**2 && (tickNo+o.id)%4!==0 && me.known.has(o.id)){
+            known.set(o.id,me.known.get(o.id));continue;
+          }
           const ver=me.motion?o.motionVer:o.ver;
           const k = me.known.get(o.id), full = !k || k.ver !== ver || tickNo - k.at >= REFRESH_TICKS;
           const head = Buffer.allocUnsafe(4); head.writeUInt32LE(o.id * 2 + (full ? 1 : 0), 0);
