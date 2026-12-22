@@ -40,7 +40,7 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='stream-20261222-1';
+const BUILD='pads-20261222-1';
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -93,6 +93,41 @@ const friends = new Friends();
 /* ---------------------------------------------------------------------
    상태
    --------------------------------------------------------------------- */
+// Seats are indexed by the on-wire fleet. Driver occupies seat zero.
+const rideLayout=[[5,5.57],[4,5.47],[2,5.53],[4,5.77],[4,5.27],[4,5.6],[5,5.73],[5,5.76],[5,6],[5,5.92],[5,5.61],[5,5.74],[5,6.9],[2,6.11],[5,5.89],[5,8.7],[5,9.1],[5,7.01],[5,7.22],[2,5.62],[2,5.7],[2,5.78],[2,5.57],[2,5.66],[2,5.65],[2,5.74],[2,5.77],[2,5.69],[2,5.59],[2,5.69],[2,5.67],[5,5.63],[2,5.76],[2,5.78],[2,5.44],[2,5.5],[2,5.82],[2,5.57],[2,5.49],[2,5.64],[2,5.63],[2,5.62],[2,5.63],[2,5.57],[2,5.6],[2,5.57],[2,5.6],[2,5.57],[2,5.63],[5,5.57],[5,5.6],[5,5.57],[5,5.6],[5,5.57],[5,5.63],[2,5.6],[2,5.63],[2,5.55],[2,5.63],[2,5.62],[2,5.55],[2,5.58],[2,5.58],[2,5.63],[2,5.58],[5,5.62],[5,5.63],[5,5.7],[5,5.73],[5,5.92],[5,5.41],[1,6.1],[1,5.9],[1,5.6],[1,5.2],[2,5.6],[2,5.75],[2,5.7],[2,5.75],[2,5.45],[2,5.65],[4,5],[5,5.75],[5,5.58],[4,5.28],[2,5.57],[2,5.67],[2,5.64],[2,5.75],[5,5.8],[5,5.75],[5,5.95],[2,5.56],[2,5.61],[2,5.7],[2,5.77],[2,7.15],[2,7.05],[0,6.95],[0,8.2],[0,9.8],[0,11.1],[2,4.22],[2,4.35],[2,4.53],[2,4.34],[2,4.4],[2,4.45],[2,4.45],[2,4.4],[2,4.53],[2,4.38],[2,4.5],[2,4.4],[2,5.73],[2,5.79],[2,5.65],[0,7.8],[0,9.8],[0,11.3],[0,10],[0,10.9],[0,11.7],[0,11],[0,11.4],[0,4.95],[0,6.6],[0,8],[0,8.9],[0,15.3],[5,7.45],[5,7.65],[2,7.15],[2,6.7],[5,8.2],[2,7.35],[1,4.95],[0,11.7],[0,42.3],[0,32.3],[5,8],[5,6.6],[2,6.6],[2,6.8],[2,5.58],[2,5.56],[2,5.53],[2,5.55],[5,5.48],[5,5.69],[5,5.83],[2,5.65],[5,5.66],[5,5.42],[4,5.23],[5,5.72],[5,5.61],[5,5.51],[5,5.45],[5,5.64],[5,5.88],[5,5.58],[5,5.67],[5,5.68],[4,5.29],[5,5.79],[5,5.71],[5,5.55],[2,5.29],[4,5.33],[5,5.73],[4,5.26],[4,4.66],[5,5.81],[2,5.9],[5,5.56],[4,5.72],[5,5.45],[5,5.75],[5,6.01],[5,5.95],[5,5.85],[5,5.73],[5,5.66],[4,4.99],[4,5.28],[2,5.01],[5,5.78],[4,5.09],[4,5.09],[5,5.64],[5,5.75],[5,5.9],[5,5.73],[4,5.3],[5,5.62],[5,5.73],[5,5.4],[5,5.65],[5,5.81],[5,5.88],[2,5.72],[5,5.75],[5,5.85],[2,5.85],[2,5.85],[5,5.88],[4,5.05],[2,5.45],[2,5.52],[2,5.54],[2,5.61],[2,5.59],[2,5.63],[2,5.65],[2,5.73],[2,5.6],[2,5.58],[2,5.55],[2,5.56],[2,5.66],[2,5.58],[2,5.67],[2,5.53],[2,5.75],[2,5.61],[2,5.67],[2,5.59],[2,5.56],[2,5.73],[2,5.75],[2,5.48],[2,5.7],[2,5.6],[2,5.45],[2,5.58],[2,5.6],[2,5.4],[2,5.57],[2,5.56],[2,5.73],[2,5.78],[2,5.65],[2,5.75],[0,6],[0,21.3],[0,5.05],[0,4.5],[0,4.95],[0,7.3],[0,37.3],[0,12.9],[0,10.6],[0,11.7],[0,16.8],[0,10.9],[0,12.1],[0,10.6],[0,11.1],[0,9.9],[0,12],[0,11.5],[0,11.2],[0,11.3],[0,11.2],[0,10.5],[0,12.4],[0,11.6],[0,11.5],[2,7],[5,6.2],[2,5.7],[2,5.68],[2,5.65],[2,5.62],[2,5.7],[2,5.55],[2,6.06],[2,5.81],[2,5.81],[5,5.63],[5,5.63],[5,5.63],[1,6.1],[2,4.36],[2,4.4],[5,5.95],[2,5.66],[2,5.66],[2,5.78],[5,5.79],[5,5.7],[2,5.47],[2,6.75],[0,9.6],[2,5.52],[2,5.52],[2,5.61],[2,5.7],[2,5.63],[2,5.59],[2,5.63],[2,5.66],[2,5.66],[2,5.66],[2,5.61],[5,6.29],[2,5.64],[2,5.68],[0,12.5],[2,5.6],[2,5.64],[2,5.64],[2,5.65],[2,4.45],[2,4.45],[2,5.64],[2,5.71],[2,5.71],[2,5.58],[2,5.81],[2,5.64],[5,6.44],[2,5.68],[2,5.67]];
+function dismount(p,reason=''){
+ const d=p.rideHost;
+ if(d){d.riders?.delete(p.id);p.rideHost=null;p.rideSeat=0;}
+ if(reason&&p.ws.readyState===1)send(p.ws,{t:'ride',reason});
+}
+function clearCabin(d){
+ for(const q of d.riders?.values()||[])dismount(q,'운전자가 내렸어요.');
+ d.riders?.clear();
+}
+function checkCabin(p,now){
+ const blocked=!p.ready||p.indoorSpawn||aurelisPrivate(p)||!!(p.s[7]&(16|128))||!p.s[9];
+ if(p.riders?.size&&(blocked||!p.s[4]||p.rideKind!==p.s[5]))clearCabin(p);
+ const d=p.rideHost;
+ if(d&&(blocked||p.s[4]||now-d.stateAt>3500||
+    now-p.rideStart>1500&&Math.hypot(p.s[0]-d.s[0],p.s[2]-d.s[2])>Math.max(45,d.s[6]*1.7)))dismount(p,'동승이 종료됐어요.');
+}
+function requestSeat(p,room,m,now){
+ if(m.leave){dismount(p);return;}
+ const d=room.get(m.id),fail=reason=>send(p.ws,{t:'ride',reason});
+ if(now-(p.lastBoard||0)<350)return;
+ p.lastBoard=now;
+ if(!d||d===p||!d.s[4]||p.s[4]||p.rideHost||d.rideHost||[p,d].some(x=>!x.ready||!x.uid||now-x.stateAt>2000||x.indoorSpawn||
+   x.s[7]&(16|128)||!x.s[9]||aurelisPrivate(x)||sports.protected(x)))return fail('현재 동승할 수 없어요.');
+ const [count,radius]=rideLayout[d.s[5]]||[0,0];
+ if(!count||Math.hypot(p.s[0]-d.s[0],p.s[2]-d.s[2])>radius||Math.abs(p.s[1]-d.s[1])>4)return fail('차량 가까이에서 다시 시도하세요.');
+ d.riders??=new Map();let seat=1;
+ const used=new Set([...d.riders.values()].map(r=>r.rideSeat));
+ while(used.has(seat))seat++;
+ if(seat>=count)return fail('빈자리가 없어요.');
+ d.rideKind=d.s[5];d.riders.set(p.id,p);p.rideHost=d;p.rideSeat=seat;p.rideStart=now;
+ send(p.ws,{t:'ride',id:d.id,seat,count});
+}
+
 const rooms = new Map();
 const abuseGuard=new AbuseGuard(),connectionLimits=new ConnectionLimits({guard:abuseGuard}),socketPeers=new WeakMap();   // roomId -> Map(id -> peer)
 const chat = new RoomChat((roomId, message) => { const room=rooms.get(roomId); if(room)broadcast(room,message); });
@@ -143,7 +178,7 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.stringify({
       /* build/pvp 는 '지금 돌고 있는 서버가 새 버전인지' 확인하는 표시다.
          브라우저로 /stats 를 열어서 pvp:true 가 보이면 PvP 서버가 맞다. */
-      build: BUILD, golfRanks:1, aurelisPrivacy:1, speedRacing:1, tierBadges:1, chatReports:1, security:1, boxing:1, mma:1, billiards:1, bombing:1, bombFX:2, bombView:1800, fighterTiers:1, heists:1, worldJoin:1,crowd:1,motionV2:true, snapshotBackpressure:true, basketball: true, golf: true, sportsPads: true, sp: true, war: true, pvp: true, chat: true, friends: true, rank: true, bin: true, ctune: true, nearM: LIMITS.NEAR_M,
+      build: BUILD, golfRanks:1, aurelisPrivacy:1, speedRacing:1, tierBadges:1, chatReports:1, security:1, boxing:1, mma:1, billiards:1, bombing:1, bombFX:2, bombView:1800, fighterTiers:1, heists:1, worldJoin:1,crowd:1,seats:1,motionV2:true, snapshotBackpressure:true, basketball: true, golf: true, sportsPads: true, sp: true, war: true, pvp: true, chat: true, friends: true, rank: true, bin: true, ctune: true, nearM: LIMITS.NEAR_M,
       /* 스냅샷으로 나간 양 (서버가 켜진 뒤 누적). json 은 옛 화면에 보낸 양이다. */
       snapMB: { bin: +(OUT.bin / 1048576).toFixed(2), json: +(OUT.json / 1048576).toFixed(2) },
       snapshotSkips:OUT.skipped,economy:economy.status(),guard:abuseGuard.status(),
@@ -220,7 +255,7 @@ wss.on('connection', (ws, req) => {
   const initial=arrival(true);peer.ready=false;peer.waiting=!!initial.wait;
   peer.connectedAt=Date.now();socketPeers.set(ws,peer);room.set(peer.id, peer);
 
-  send(ws, { t: 'welcome', bombing:1, upBin:1, svrSerial:1, id: peer.id, room: roomId, hz: LIMITS.TICK_HZ, spawn: initial, worldJoin:1,crowd:1 });
+  send(ws, { t: 'welcome', bombing:1, upBin:1, svrSerial:1, id: peer.id, room: roomId, hz: LIMITS.TICK_HZ, spawn: initial, worldJoin:1,crowd:1,seats:1 });
   send(ws, {t:'chat_state', messages:chat.snapshot(roomId), serverNow:Date.now()});
   /* 새로 들어온 사람에게 기존 인원의 이름을 먼저 알려준다.
      (예전에는 이걸 별도 connection 핸들러 + setTimeout 으로 했는데,
@@ -251,6 +286,7 @@ wss.on('connection', (ws, req) => {
     if(['warfx','ped','sp','pp','died','ev'].includes(m.t)&&!peer.uid)return;
 
     if(aurelisPrivate(peer)&&['hit','warfx','ped','sp','pp','died','ev','bomb','bombnpc','hunt_hit','golf','basket','boxing','cue','speedrace'].includes(m.t))return;
+    if(m.t==='ride'){requestSeat(peer,room,m,now);return;}
     if(m.t==='crowd'){
       // Visual state only. Damage, death, cash and rewards stay on the verified event paths.
       if(!peer.uid||!peer.ready||peer.indoorSpawn||(peer.s[7]&128)||aurelisPrivate(peer)||
@@ -318,7 +354,7 @@ wss.on('connection', (ws, req) => {
       sports.basket.place(peer);sports.boxing.place(peer);
       if(!(peer.s[7]&128))peer.anchor=[peer.s[0],peer.s[2]];
       if(!peer.ready)peer.ready=true;
-      peer.stateAt=now;
+      peer.stateAt=now;checkCabin(peer,now);
       for(const p of room.values())if(p.waiting){
         p.waiting=false;
         send(p.ws,{t:'spawn',spawn:privateNow||peer.indoorSpawn||(peer.s[7]&(128|16))?{random:true}:{anchor:peer.anchor}});
@@ -347,7 +383,15 @@ wss.on('connection', (ws, req) => {
     } else if (m.t === 'basket'){
       sports.basket.receive(peer,m);
      } else if(m.t==='hunt_hit'){
-      if(peer.huntPending)return;peer.huntPending=true;combat.huntHit(peer,m).catch(()=>{}).finally(()=>{peer.huntPending=false;});
+      if(!peer.uid||!peer.ready||typeof m.animal!=='string'||m.animal.length>64||(peer.huntDepth||0)>=12)return;
+      const uid=peer.uid,at=now;
+      peer.huntDepth=(peer.huntDepth||0)+1;
+      peer.huntQueue=(peer.huntQueue||Promise.resolve()).then(async()=>{
+        if(room.get(peer.id)!==peer||peer.uid!==uid||Date.now()-at>2000)return;
+        const ok=await combat.huntHit(peer,m,at);
+        const rec=combat.hunts.get(uid+':'+m.animal),dead=!!combat.huntProof(uid,m.animal);
+        if(peer.ws.readyState===1)send(peer.ws,{t:'hunt_ack',animal:m.animal,ok,dead,hp:dead?0:rec?.hp>0?rec.hp:null,seq:Number(m.seq)||0});
+      }).catch(()=>{}).finally(()=>{peer.huntDepth--;});
     } else if(m.t==='bomb'||m.t==='bombnpc'){
       if(m.t==='bombnpc'){if(peer.uid)bombing.receive(room,peer,m);return;}
       if(peer.bombPending)return;peer.bombPending=true;combat.fighter(peer).then(ok=>{if(ok&&room.has(peer.id)){combat.init(peer).shieldUntil=0;bombing.receive(room,peer,m);}else send(ws,{t:'bomb',phase:'reject',message:'로그인과 기체 소유를 확인해 주세요.'});}).catch(()=>{}).finally(()=>{peer.bombPending=false;});
@@ -528,7 +572,7 @@ wss.on('connection', (ws, req) => {
   const drop = () => {
     if (!room.has(peer.id)) return;
     sports.drop(peer);
-    room.delete(peer.id); friends.detach(peer);
+    clearCabin(peer);dismount(peer);room.delete(peer.id); friends.detach(peer);
     for(const p of room.values())if(p.waiting){p.waiting=false;send(p.ws,{t:"spawn",spawn:{random:true}});break;}
     broadcast(room, { t: 'bye', id: peer.id });
     if (!room.size) { rooms.delete(roomId); chat.drop(roomId); }
@@ -539,7 +583,7 @@ wss.on('connection', (ws, req) => {
 
 function send(ws,obj){
  if(ws.readyState!==1)return;if(ws.bufferedAmount>262144){ws.close(1008,'slow receiver');return;}
- if(obj.t==='hurt'){const p=socketPeers.get(ws),state=p?combat.damage(p,obj.dmg):null;if(!state)return;ws.send(JSON.stringify(obj));ws.send(JSON.stringify({...state,from:obj.from}));return;}
+ if(obj.t==='hurt'){const p=socketPeers.get(ws),state=p?combat.damage(p,obj.dmg):null;if(!state)return;ws.send(JSON.stringify(obj));ws.send(JSON.stringify({...state,from:obj.from}));const attacker=rooms.get(p.roomId)?.get(obj.from);if(attacker&&attacker!==p)send(attacker.ws,{t:'hit_hp',id:p.id,hp:Math.ceil(state.hp)});return;}
  ws.send(JSON.stringify(obj));
 }
 function broadcast(room, obj, exceptId){
