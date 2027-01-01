@@ -5,11 +5,12 @@ const catalog=JSON.parse(fs.readFileSync(new URL('./economy-catalog.json',import
 const home=catalog.homes.find(h=>!h.bunker&&h.slots>=2).id;
 const now=Date.now(),at={at:now,x:-35677.986,y:50.30,z:-2854.396,hp:100,car:false};
 const order={type:'buy.vehicle',kind:'nf_bastion900',home,color:0x17191e,dealer:'nightforge-la'};
-const run=(observation,cmd=order,cash=4000000)=>applyCommand(migrateAccount({save:{property:{cash,homes:[home],guns:['fists']}}},catalog),cmd,catalog,{now,observation});
+const run=(observation,cmd=order,cash=4000000,dealerStockOpen=true)=>applyCommand(migrateAccount({save:{property:{cash,homes:[home],guns:['fists']}}},catalog),cmd,catalog,{now,observation,dealerStockOpen});
 for(const o of [null,{...at,car:true},{...at,hp:0},{...at,y:70},{...at,x:NaN},{...at,z:at.z+5},{...at,at:now-4000},{...at,x:-34256,z:-2164}])
  assert.throws(()=>run(o),{code:'nightforge-store-only'});
 assert.throws(()=>run(at,{...order,dealer:undefined}),{code:'nightforge-store-only'});
 assert.throws(()=>run(at,order,3199999),{code:'insufficient-funds'});
+assert.throws(()=>run(at,order,4000000,false),{code:'dealer-out-of-stock'});
 const ok=run(at);assert.equal(ok.account.property.cash,800000);assert.equal(ok.result.asset.k,order.kind);
 assert.equal(run(null,{...order,kind:'iv_bastion',dealer:undefined}).account.property.cash,3400000);
 const velion={...order,kind:'nf_velion',color:0x18191e},right={...at,x:-35671.5653,z:-2852.7033};

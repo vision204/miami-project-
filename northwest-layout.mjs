@@ -1,4 +1,7 @@
 import {createTerrain, surfaceColor} from './northwest-terrain.mjs';
+import {ironNear,ironGround,ironMode,ironDrop,ironBridges} from './iron-terrain.mjs';
+import {hlNear,hlGround,buildHarborline,hudsonEnd} from './harborline-terrain.mjs';   // 2027-01-01 (Claude) 하버라인(뉴욕 느낌) 다시 짓기 : 땅 · 물길 · 길
+import {bayNear,bayGround,bayReroute,bayCity,bayBridge,bayWorld,bayTint} from './baycrest-terrain.mjs';   // 2027-01-01 (Claude) 베이크레스트(샌프란시스코 느낌) 땅 · 바다 · 길
 
 export const world = {minX:-52500,maxX:3500,minZ:-25400,maxZ:14600,sizeX:56000,sizeZ:40000};
 const prototype = createTerrain({minX:1e6,minZ:1e6,step:50,rows:0,cols:0});
@@ -59,29 +62,12 @@ function westportHills(x,z,base){
 // suspension bridge from the city's north-edge street to a north vista point.
 // t runs along the bridge (north), l across it (east positive).
 export const goldenGate={
-  start:[-37725,-13226],dir:[-.2377,-.9713],deck:209,
-  center:700,radius:330,mouth:-1400,inner:40,
-  anchorSouth:200,towerSouth:380,towerNorth:1020,anchorNorth:1200,end:1290,
+  start:bayWorld(bayBridge.u,bayBridge.south),dir:[Math.sin(-.24),-Math.cos(-.24)],deck:bayBridge.deck,   // 2027-01-01 : 물 위 57 m 상판 (예전 209 m)
+  center:(bayBridge.south*2-bayBridge.towerS-bayBridge.towerN)/2,anchorSouth:0,towerSouth:bayBridge.south-bayBridge.towerS,towerNorth:bayBridge.south-bayBridge.towerN,anchorNorth:bayBridge.south-bayBridge.north,end:bayBridge.south-bayBridge.north,
 };
-function gateLocal(x,z){
-  const {start:[sx,sz],dir:[dx,dz]}=goldenGate,rx=x-sx,rz=z-sz;
-  return [rx*dx+rz*dz,rx*-dz+rz*dx];
-}
 export function gatePoint(t,l=0){
   const {start:[sx,sz],dir:[dx,dz]}=goldenGate;
   return [sx+dx*t-dz*l,sz+dz*t+dx*l];
-}
-function goldenGateGround(x,z,ground){
-  const [t,l]=gateLocal(x,z),{center,radius,mouth,inner,deck}=goldenGate;
-  const along=Math.min(inner,Math.max(mouth,l));
-  const ragged=Math.abs(l)>130?18*Math.sin(l*.021+1.3)+9*Math.sin(l*.057):0;
-  const shore=Math.hypot(t-center,l-along)-radius-ragged;
-  if(shore<0)return {height:-14,zone:'sea',water:0};
-  const lateral=smooth(-1000,-850,l)*(1-smooth(380,560,l))*(1-smooth(1480,1700,t))*smooth(-260,-60,t);
-  const cliff=between(1.4,deck-.6,smooth(24,165,shore));
-  const height=between(ground.height,Math.max(ground.height,cliff),lateral);
-  if(shore<26&&lateral>.3)return {...ground,height:Math.max(.6,height),zone:'shore',gateCliff:lateral};
-  return {...ground,height,gateHeadland:lateral*smooth(60,190,shore),gateCliff:lateral*(1-smooth(120,200,shore))};
 }
 // Iron Junction incline: a 30-degree hillside cut into the far bank of the gorge,
 // downstream of the steel bridge, with a bench at the river and a pad on the rim.
@@ -161,23 +147,53 @@ function fallsCarve(q,x,z){
   const cut=Math.min(1,(q.height-h)/10);
   return out?{...q,...out,height:Math.min(h,out.water-.3)}:{...q,height:h,fallsCut:cut};
 }
+// Keep the urban channels below the quays. The historic incline and the
+// intercity viaducts have their own lower elevations along the eastern reach.
+const easternCourse=[[-8250,-11620],[-7520,-10870],[-7070,-10350],[-6330,-10150],[-5620,-9510],[-5300,-9020]].map(expand);
+function bearing(x,z,line){
+  let best=Infinity,dir=[1,0];
+  for(let i=1;i<line.length;i++){
+    const [a,b]=line[i-1],dx=line[i][0]-a,dz=line[i][1]-b,l=dx*dx+dz*dz;
+    const t=Math.min(1,Math.max(0,((x-a)*dx+(z-b)*dz)/l));
+    const d=(x-a-t*dx)**2+(z-b-t*dz)**2;
+    if(d<best){best=d;dir=[dx/Math.sqrt(l),dz/Math.sqrt(l)];}
+  }
+  return dir;
+}
+function urbanChannel(q,x,z){
+  if(q.zone!=='river'||q.reservoir!==undefined)return q;
+  let level,line;
+  if(x>-14800&&x<-12000&&z>-18500&&z<-17150&&distanceToLine(x,z,lakeRiver)<66){
+    level=132.7-(x+13400)*.00075;line=lakeRiver;
+  }else if(x>-9200&&x<-2900&&z<-14300&&distanceToLine(x,z,easternCourse)<97){
+    level=263.15-(x+8000)*.0008-36*smooth(-7520,-7240,x)-45*smooth(-7120,-6590,x)-54*smooth(-6560,-6080,x)-17*smooth(-4480,-3870,x);
+    level=between(q.water,level,smooth(-8990,-8470,x));
+    line=easternCourse;
+  }else if(x>-16200&&x<-13500&&z>-10400&&z<-6400){
+    level=between(q.water,1,smooth(-10400,-9780,z)*(1-smooth(-6940,-6400,z)));line=deltaRiver;
+  }else return q;
+  return {...q,water:level,height:level-5.5,channel:bearing(x,z,line)};
+}
+
 export function terrain(x,z){
   const q=terrainCore(x,z);
-  if(q.zone==='sea'||q.water!==undefined)return q;
+  if(q.bay||q.iron&&q.water!==undefined)return q;   // 아이언 정션 새 강 (iron-terrain.mjs)
+  if(q.zone==='sea'||q.water!==undefined)return urbanChannel(q,x,z);
   const lift=volcanoLift(x,z),r=lift>0?{...q,height:q.height+lift,volcano:lift}:q;
   return fallsCarve(r,x,z);
 }
 export function bigFallsInfo(){terrain(bigFalls.x,bigFalls.z);return {...bigFalls,top:fallsTop,bottom:fallsTop-bigFalls.drop};}
 function terrainCore(x,z){
+  if(hlNear(x,z))return hlGround(x,z,()=>terrainOld(x,z));   // 하버라인 : 새 섬 · 강 (harborline-terrain.mjs)
+  return terrainOld(x,z);
+}
+function terrainOld(x,z){
   const ground=baseTerrain(x,z);
-  if(Math.abs(x-harborIsland.x)<120&&Math.abs(z-harborIsland.z)<120){
-    const isle=harborIslandGround(x,z,ground);if(isle!==ground)return isle;
-  }
+  if(bayNear(x,z))return bayGround(x,z,ground);
   if(ground.zone==='sea')return ground;
   if(x>-36300&&x<-33150&&z>-7480&&z<-4850&&ground.water===undefined)
     return westportHills(x,z,ground);
-  if(x>-39400&&x<-36700&&z>-15100&&z<-12900&&ground.water===undefined)
-    return goldenGateGround(x,z,ground);
+  if(ironNear(x,z))return ironGround(x,z,ground);
   if(x>-6800&&x<-6050&&z>-17750&&z<-16700&&ground.water===undefined)
     return inclineGround(x,z,ground);
   if(x>-1400&&x<1020&&z>-21790&&z<-17100){
@@ -583,7 +599,7 @@ const ridgeDrive = [[-15200,-6750],[-15700,-7460],[-15950,-8520],[-15300,-9220],
 const eastern = [[-11140,-6530],[-10700,-7720],[-10400,-9350],[-10500,-10150],
   [-9370,-10320],[-8500,-10650],[-7450,-10700],[-6600,-10400],[-5780,-10170],
   [-5500,-9470]];
-const northCoast = [[-5270,-10200],[-4860,-10700],[-4370,-11350]];
+const northCoast = [[-5270,-10200],[-5130,-10560],[-5006.4,-10969]];
 const pacific = [[-21500,-4400],[-21900,-6100],[-22150,-7750],[-22400,-9250],[-22200,-10800]];
 const northern = [[-18050,-11300],[-15950,-11700],[-14300,-11350],[-12800,-10300],[-11000,-10100]];
 
@@ -612,11 +628,11 @@ function closest(points,[x,z]){
 
 // /* 2026-11-20 nw-lower-highways */ 도시 입구(진입로가 갈라지는 큰 길 점) 앞뒤 900m 는 예전 높이 그대로 — 도시 높이 · 집 · 가게 자리(서버 표)가 안 바뀌게.
 const CITY_KEEP={western:[[-21700,-2820],[-19470,-4270],[-11280,-5560]],pacific:[[-22100,-7750]],east:[[-10450,-10150],[-7500,-10700],[-5570,-9600]],coast:[[-4420,-11280]]};
-function route(id,waypoints,limit,width,{origin,destination,span,pins=[]}={}){
+function route(id,waypoints,limit,width,{origin,destination,span,pins=[],floor}={}){
   /* 2026-11-20 nw-4lane */ if(['western','ridge','east','coast','pacific','north','canyon'].includes(id))width=Math.max(width,18); // 도시 사이 고속도로 = 4차선 (편도 2차선 3.6 m + 갓길)
   /* 2026-11-20 nw-lower-highways */ // 도시 밖 고속도로 : 경사 1.4배(최대 8%) · 높이 자리 32%→10% (고가 덜 뜨게)
   const HW=['western','ridge','east','coast','pacific','north'].includes(id)&&!span,limit0=limit;if(HW)limit=Math.min(.08,limit*1.4);
-  const points=profilePoints(waypoints).map(([x,z],i,array)=>{
+  const points=(id==="pine-pass"?waypoints:profilePoints(waypoints)).map(([x,z],i,array)=>{
     const previous=array[i-1];
     return {x,z,d:previous?Math.hypot(x-previous[0],z-previous[1]):0};
   });
@@ -624,7 +640,7 @@ function route(id,waypoints,limit,width,{origin,destination,span,pins=[]}={}){
   for(const p of points){length+=p.d;p.s=length;}
   const raw=points.map(p=>{
     const q=id==='local'?terrain(p.x,p.z):baseTerrain(p.x,p.z);
-    return (q.water??q.height)+.2;
+    return Math.max((q.water??q.height)+.2,floor?floor(p):-Infinity);   // floor : 바닷가 낮은 땅에서 길 최저 높이 (2026-12-10d)
   });
   for(let i=0;i<points.length;i++){
     const p=points[i],t=p.s/length;
@@ -686,11 +702,21 @@ const cityPlans={
     bend:.23,open:[[-1050,-835,-145,125]],
     avenues:[0,-635],cross:[0,410],
     diagonal:[[-635,-430],[-295,-292],[0,0],[380,260]],
+    // 2026-12-10 (Claude) 컴튼 : v 565 아래(남쪽)는 굽힘 · 물결 없이 곧은 바둑판. 줄 간격 89.5 m, 큰길 · 넓은 길 폭 따로,
+    // 학교 · 공원 · 공공시설 · 물류 마당은 안쪽 길을 빼서(open) 큰 땅 하나로.
+    compton:{from:565,rows:[654.5,744,833.5,923,1012.5,1102,1191.5,1281,1370.5,1460],
+      rowWidth:{923:24,744:14,1191.5:14},colWidth:{0:24,'-635':14,545:14},width:10.5,
+      open:[[-464,-131,1013.5,1190.5],[116,379,1192.5,1369.5],[241,544,1013.5,1101],[746,1171,655.5,832.5]],
+      // 2026-12-10b 남동쪽 끝은 땅이 바깥길(둘레 길)을 따라 깎여 내려간다 → 그 위로 지나던 길(공중에 뜬 길)은 깔지 않는다.
+      // [u0,u1,v0,v1] 안에 가운데가 들어가는 길 토막을 뺀다. 도시는 언덕 끝에서 끝나고, 내려가는 길은 바깥길이 맡는다.
+      beach:{name:'WESTPORT BEACH',v0:880,v1:2160,road:168,roadWidth:28,band:340,top:923},
+      drop:[[1173,1339,922,1461],[1171.5,1173,1101.5,1461],[950,1173,1190,1461],[948,950,1280.5,1461],[744,950,1369.5,1461],[379,1339,1459,1461],[544,546,1369.5,1461],[744,746,1369.5,1461],[1337,1339,833,1461]]},
   },
   Solara:{
     x:[-735,-540,-345,-174,0,184,365,555,740],
     z:[-1050,-790,-535,-275,0,250,505,760,1010],
     open:[[-174,0,-275,0]],avenues:[0],cross:[0,505],
+    drop:[[741,1517,-789,759],[-175,-173,884,886],[183,185,884,886],[-175,-173,-138,-137],[183,185,-406,-404],[-175,-173,1092,1270],[-261,-86,1175,1177],[-902,-539,-1153,-1151],[-902,-900,-921,-919],[-541,-539,-921,-919],[-1087,-1085,124,378],[-1189,-993,249,251]],   // 2026-12-31 (Claude) 새 공항 · 분수 호수 · 철탑 · 화면 구체 · 전망대 · 피라미드 · 철도 · 창고 · 골프장 자리 : 가운데가 이 안에 드는 길 토막은 깔지 않는다
   },
   'Delta Haven':{
     x:[-465,-350,-248,-154,-65,0,75,156,241,340,455],
@@ -735,22 +761,67 @@ function uniformPlan(step,radius){
   return {x:lines,z:lines,open:[],avenues:[0],cross:[0]};
 }
 function insideOpen(plan,x,z){
-  return plan.open.some(([left,right,top,bottom])=>x>left&&x<right&&z>top&&z<bottom);
+  const inside=([left,right,top,bottom])=>x>left&&x<right&&z>top&&z<bottom;
+  return plan.open.some(inside)||!!plan.compton?.open.some(inside);   // 컴튼 큰 땅은 공원(publicSpace)을 깔지 않게 따로 둔다
 }
 function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
+  if(name==='Baycrest')return bayCity(list,route);   // 2027-01-01 : 길 · 블록 전체를 baycrest-terrain.mjs 가 만든다
   const p=closest(parent.points,expand(ref)),x=p.x+offset[0],z=p.z+offset[1];
   const core=cityPlans[name]??uniformPlan(step,radius);
   const [left,right,top,bottom]=growth[name];
   const plan={...core,x:extendStreets(core.x,left,right,0),z:extendStreets(core.z,top,bottom,2)};
+  if(name==='Iron Junction')plan.drop=ironDrop;
+  const compton=core.compton;
+  if(compton)plan.z=[...plan.z.filter(v=>v<=compton.from),...compton.rows];
   const coreX=Math.max(...core.x.map(Math.abs)),coreZ=Math.max(...core.z.map(Math.abs));
   const c=Math.cos(angle),s=Math.sin(angle);
-  const at=(u,v)=>{
+  const atOrig=(u,v)=>{
     const bend=plan.bend??0;
     const fringe=Math.min(1,Math.max(0,(Math.abs(u)-coreX)/420,(Math.abs(v)-coreZ)/420));
     const curvedU=u+bend*(v*v/1300-53*Math.sin(v/165))+fringe*84*Math.sin(v/390+u/700);
     const curvedV=v+fringe*105*Math.sin(u/425-v/930);
     return [x+curvedU*c-curvedV*s,z+curvedU*s+curvedV*c];
   };
+  // 2026-12-10 컴튼 : v 565 ~ 마지막 줄은 곧은 바둑판 (기둥 길은 v 565 에서 꺾여 곧게 내려간다). 그 밖은 예전 그대로.
+  const lastRow=compton?compton.rows.at(-1):Infinity;
+  const at=(u,v)=>{
+    if(compton&&v>=compton.from&&v<=lastRow+1e-6){
+      const v0=compton.from,U=u+(plan.bend??0)*(v0*v0/1300-53*Math.sin(v0/165));
+      return [x+U*c-v*s,z+U*s+v*c];
+    }
+    return atOrig(u,v);
+  };
+  // 2026-12-10d (Claude) WESTPORT BEACH : 컴튼 남서쪽 바닷가. 원래 땅의 해안선 → 바다에서 잰 거리 d(u,v) · 해안도로 선(d = road).
+  if(compton?.beach&&!compton.beach.dist){
+    const B=compton.beach,U0=(plan.bend??0)*(compton.from**2/1300-53*Math.sin(compton.from/165));
+    const sea=(u,v)=>terrain(x+(u+U0)*c-v*s,z+(u+U0)*s+v*c).zone==='sea';
+    const raw=[];
+    for(let v=B.v0;v<=B.v1;v+=15){
+      let u=-2600;if(!sea(u,v))continue;
+      while(u<1400&&sea(u+20,v))u+=20;
+      let lo=u,hi=u+20;for(let k=0;k<6;k++){const m=(lo+hi)/2;if(sea(m,v))lo=m;else hi=m;}
+      raw.push([hi,v]);
+    }
+    const shore=raw.map((p,i)=>{let a=0,n=0;for(let j=Math.max(0,i-4);j<=Math.min(raw.length-1,i+4);j++){a+=raw[j][0];n++;}return [a/n,p[1]];});
+    const normal=i=>{const a=shore[Math.max(0,i-2)],b=shore[Math.min(shore.length-1,i+2)],tx=b[0]-a[0],tz=b[1]-a[1],l=Math.hypot(tx,tz)||1;return [tz/l,-tx/l];};   // 땅 쪽
+    B.shore=shore;B.junctions=[];
+    B.dist=(u,v)=>{   // 해안선에서 땅 쪽으로 잰 거리 (바다 쪽은 음수)
+      let best=Infinity,sign=1;
+      for(let i=0;i+1<shore.length;i++){
+        const [ax,az]=shore[i],[bx,bz]=shore[i+1],dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz;
+        let t=((u-ax)*dx+(v-az)*dz)/l2;const ends=(i===0&&t<0)||(i+2===shore.length&&t>1);if(!ends)t=Math.max(0,Math.min(1,t));
+        const px=ax+dx*t,pz=az+dz*t,d=Math.hypot(u-px,v-pz);
+        if(d<best){best=d;sign=((u-px)*dz-(v-pz)*dx)>0?1:-1;}
+      }
+      return best*sign;
+    };
+    const line=shore.map((p,i)=>{const n=normal(i);return [p[0]+n[0]*B.road,p[1]+n[1]*B.road];});
+    B.roadLine=line.map((p,i)=>{let a=0,b=0,n=0;for(let j=Math.max(0,i-3);j<=Math.min(line.length-1,i+3);j++){a+=line[j][0];b+=line[j][1];n++;}return [a/n,b/n];});
+    B.inside=(u,v)=>v>B.top+.5&&B.dist(u,v)<B.road;   // 해안도로 바다 쪽 (컴튼 길을 깔지 않는 곳)
+    B.world=(u,v)=>[x+(u+U0)*c-v*s,z+(u+U0)*s+v*c];
+    B.local=(px,pz)=>{const dx=px-x,dz=pz-z;return [dx*c+dz*s-U0,-dx*s+dz*c];};
+  }
+  const beach=compton?.beach?.dist?compton.beach:null;
   const {x:columns,z:rows}=plan,nx=columns.length,nz=rows.length;
   const key=(i,j)=>j*nx+i;
   const points=rows.flatMap(v=>columns.map(u=>at(u,v)));
@@ -767,12 +838,25 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
     const avenue=(horizontal?plan.cross:plan.avenues).includes(horizontal?az:ax);
     const crossesRiver=name!=='Delta Haven'&&(name!=='Lakefront'||avenue);
     if(insideOpen(plan,(ax+bx)/2,(az+bz)/2)||!allowed(points[a],points[b],crossesRiver))return;
+    const mu=(ax+bx)/2,mv=(az+bz)/2;
+    if((compton?.drop??plan.drop)?.some(([l,r,t,b])=>mu>l&&mu<r&&mv>t&&mv<b))return;
+    if(beach&&beach.inside(ax,az)&&beach.inside(bx,bz))return;   // 해안도로 바다 쪽 길은 안 깐다
     for(const [from,to] of [[a,b],[b,a]]){
       if(!neighbors.has(from))neighbors.set(from,[]);
       neighbors.get(from).push(to);
     }
     edges.push({a,b,horizontal,line,index});
   };
+  // 2026-12-31 아이언 정션 : 바깥길은 예전 땅 · 예전 격자로 계산해 그대로 둔다 (주유소 · 화물 마당 자리 유지)
+  let ironLegacy=null;
+  if(name==='Iron Junction'){
+    ironMode(false);const N=new Map(),link=(a,b)=>{if(!allowed(points[a],points[b],true))return;for(const [f,t] of [[a,b],[b,a]]){if(!N.has(f))N.set(f,[]);N.get(f).push(t);}};
+    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){if(i+1<nx)link(key(i,j),key(i+1,j));if(j+1<nz)link(key(i,j),key(i,j+1));}
+    const C0=[...N.keys()].filter(i=>core.x.includes(columns[i%nx])&&core.z.includes(rows[Math.floor(i/nx)])&&terrain(...points[i]).water===undefined);
+    const g0=C0.reduce((a,b)=>Math.hypot(points[a][0]-p.x,points[a][1]-p.z)<Math.hypot(points[b][0]-p.x,points[b][1]-p.z)?a:b),R=new Set([g0]),Q=[g0];
+    for(let i=0;i<Q.length;i++)for(const n of N.get(Q[i])??[])if(!R.has(n)){R.add(n);Q.push(n);}
+    ironLegacy={points,reached:R,rows,nx,nz};ironMode(true);
+  }
   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
     if(i+1<nx)connect(key(i,j),key(i+1,j),true,j,i);
     if(j+1<nz)connect(key(i,j),key(i,j+1),false,i,j);
@@ -809,6 +893,12 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
       way=[[from.x,from.z],[from.x+tx*lead+nx*off,from.z+tz*lead+nz*off],[G[0]-tx*lead+nx*off,G[1]-tz*lead+nz*off],G];
     }
   }
+  // Delta Haven: approach on the dry eastern bank. Keep the gate and datum.
+  if(name==='Delta Haven'){
+    from=closest(parent.points,[x+720,z+360]);
+    const [gx,gz]=points[gate];
+    way=[[from.x,from.z],[from.x-86,from.z+27],[x+280,z+436],[gx+84,gz+32],[gx,gz]];
+  }
   const distance=Math.hypot(points[gate][0]-from.x,points[gate][1]-from.z);
   if(distance<.1)return null;
   const datum=name==='Lakefront'?117:name==='Harborline'?14:baseTerrain(x,z).height+.2;
@@ -830,6 +920,28 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
     queue.push(node);
   }
   const height=connector.points.at(-1).y;
+  // 2026-12-10c (Claude) 컴튼은 평평한 단(height)에 고정하지 않고 원래 땅(바다 쪽으로 낮아지는 비탈)을 따라간다.
+  // 원래 땅 높이를 40 m 격자로 살짝 고르게 한 값(바닷가는 2.2 m 아래로 안 내려감). 다운타운(평평한 단)과는 v 565 ~ 1085 사이를 언덕으로 잇는다.
+  if(compton&&!compton.heightAt){
+    const vTop=compton.from,U0=(plan.bend??0)*(vTop*vTop/1300-53*Math.sin(vTop/165)),G=40,gu=-1880,gv=440,nu=96,nv=36,T=520;
+    const nat=(u,v)=>{const q=terrain(x+(u+U0)*c-v*s,z+(u+U0)*s+v*c);return q.water??q.height;};
+    const cells=new Float32Array(nu*nv);
+    for(let j=0;j<nv;j++)for(let i=0;i<nu;i++){const u=gu+i*G,v=gv+j*G;
+      cells[j*nu+i]=(2*nat(u,v)+nat(u-45,v)+nat(u+45,v)+nat(u,v-45)+nat(u,v+45))/6;}
+    const N=(u,v)=>{
+      const fi=Math.max(0,Math.min(nu-1.001,(u-gu)/G)),fj=Math.max(0,Math.min(nv-1.001,(v-gv)/G)),i=Math.floor(fi),j=Math.floor(fj),a=fi-i,b=fj-j,g=(p,q)=>cells[q*nu+p];
+      return (g(i,j)*(1-a)+g(i+1,j)*a)*(1-b)+(g(i,j+1)*(1-a)+g(i+1,j+1)*a)*b;
+    };
+    const base=(u,v)=>{if(v<=vTop)return height;const t=Math.min(1,(v-vTop)/T),k=t*t*(3-2*t);return height+(Math.max(2.2,N(u,v))-height)*k;};
+    const sm=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+    // WESTPORT BEACH : 물가 0.4 m → 150 m 안쪽 2.0 m 모래 비탈, 400 m 안쪽에서 컴튼 높이에 닿는다 (북서쪽 언덕 v 900~1020 사이는 천천히)
+    compton.heightAt=compton.beach?.dist?(u,v)=>{
+      const h=base(u,v);if(v<820)return h;const d=compton.beach.dist(u,v);if(d>420)return h;
+      const shoreY=.9+1.4*sm(d/150),w=sm((d-60)/320),a=sm((v-900)/120);
+      return h+((shoreY+(h-shoreY)*w)-h)*a;
+    }:base;
+    compton.heightWorld=(px,pz)=>{const dx=px-x,dz=pz-z,v=-dx*s+dz*c;if(v<vTop-1||v>2200)return undefined;const u=dx*c+dz*s-U0;return u<-2000||u>2000?undefined:compton.heightAt(u,v);};
+  }
   let loop=null;
   if(name==='Lakefront'){
     const linked=(a,b)=>neighbors.get(a)?.includes(b)&&reached.has(a)&&reached.has(b);
@@ -851,7 +963,8 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
   const byLine=new Map();
   for(const edge of edges){
     if(!reached.has(edge.a)||!reached.has(edge.b))continue;
-    const label=(edge.horizontal?'h':'v')+edge.line;
+    const south=compton&&!edge.horizontal&&rows[edge.index]>=compton.from;   // 컴튼 구간 기둥 길은 따로 (폭이 다름)
+    const label=(edge.horizontal?'h':'v')+edge.line+(south?'s':'');
     if(!byLine.has(label))byLine.set(label,[]);
     byLine.get(label).push(edge);
   }
@@ -859,9 +972,31 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
     const first=items[0];
     const value=first.horizontal?rows[first.line]:columns[first.line];
     const avenue=(first.horizontal?plan.cross:plan.avenues).includes(value);
-    const width=avenue?(name==='Solara'&&!first.horizontal?30:17):name==='Delta Haven'?6.5:9;
+    const southPart=compton&&(first.horizontal?value>compton.from:rows[first.index]>=compton.from);
+    const width=southPart?(first.horizontal?compton.rowWidth[value]:compton.colWidth[value])??compton.width:
+      avenue?(name==='Solara'&&!first.horizontal?30:17):name==='Delta Haven'?6.5:9;
     const append=path=>{
-      const street=route('local',path,.04,width,flat);
+      if(beach&&southPart){   // 해안도로 바다 쪽 부분은 잘라내고, 해안도로 선(d = road)에서 끝낸다
+        const L=path.map(q=>beach.local(q[0],q[1])),inn=L.map(([u,v])=>beach.inside(u,v));
+        if(inn.some(Boolean)){
+          const cross=(i,j)=>{let a=0,b=1;for(let k=0;k<22;k++){const m=(a+b)/2,u=L[i][0]+(L[j][0]-L[i][0])*m,v=L[i][1]+(L[j][1]-L[i][1])*m;if(beach.inside(u,v)===inn[i])a=m;else b=m;}
+            const m=(a+b)/2;return [path[i][0]+(path[j][0]-path[i][0])*m,path[i][1]+(path[j][1]-path[i][1])*m];};
+          let run=[];
+          const flush=()=>{if(run.length>1&&Math.hypot(run.at(-1)[0]-run[0][0],run.at(-1)[1]-run[0][1])>8)appendRun(run);run=[];};
+          for(let i=0;i<path.length;i++){
+            if(i&&inn[i]!==inn[i-1]){const q=cross(i-1,i);beach.junctions.push(beach.local(q[0],q[1]));if(inn[i]){run.push(q);flush();}else run=[q];}
+            if(!inn[i])run.push(path[i]);
+          }
+          flush();return;
+        }
+      }
+      appendRun(path);
+    };
+    const appendRun=path=>{
+      const hw=q=>compton.heightWorld(q[0],q[1])??height;
+      const street=southPart&&compton.heightAt?route('local',path,.2,width,{origin:hw(path[0]),destination:hw(path.at(-1)),span:(raw,t,p)=>compton.heightWorld(p.x,p.z)??height})
+        :route('local',path,.04,width,flat);
+      if(southPart&&compton.heightAt)street.compton=true;   // 컴튼 길 : 땅은 높이 판(pad)이 맞추므로 길이 둘레를 깎거나 돋우지 않는다
       street.district=name;
       list.push(street);
     };
@@ -896,7 +1031,113 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
   const outskirts=[];
   const outerJunctions=[];
   const neighborhoodJunctions=[];
+  // 2026-12-10 컴튼 : 도시 밖으로 나가는 길(outskirts · 둘레 길)은 예전 격자(굽힘 · 물결)로 계산해 예전과 똑같이 둔다
+  // → 그 길에 붙는 정비소 · 화물 마당 · 공항 자리가 안 바뀐다. 새 격자 마디와는 짧은 길로 잇는다.
+  let legacy=ironLegacy??{points,reached,rows,nx,nz};if(ironLegacy)ironMode(false);
+  if(compton){
+    const lrows=extendStreets(core.z,top,bottom,2),lnx=columns.length,lkey=(i,j)=>j*lnx+i;
+    const lpoints=lrows.flatMap(v=>columns.map(u=>atOrig(u,v)));
+    const lneighbors=new Map(),lopen=(px,pz)=>core.open.some(([l,r,t,b])=>px>l&&px<r&&pz>t&&pz<b);
+    const lconnect=(a,b,horizontal)=>{
+      const ax=columns[a%lnx],az=lrows[Math.floor(a/lnx)],bx=columns[b%lnx],bz=lrows[Math.floor(b/lnx)];
+      const avenue=(horizontal?plan.cross:plan.avenues).includes(horizontal?az:ax);
+      const crossesRiver=name!=='Delta Haven'&&(name!=='Lakefront'||avenue);
+      if(lopen((ax+bx)/2,(az+bz)/2)||!allowed(lpoints[a],lpoints[b],crossesRiver))return;
+      for(const [f,t] of [[a,b],[b,a]]){if(!lneighbors.has(f))lneighbors.set(f,[]);lneighbors.get(f).push(t);}
+    };
+    for(let j=0;j<lrows.length;j++)for(let i=0;i<lnx;i++){
+      if(i+1<lnx)lconnect(lkey(i,j),lkey(i+1,j),true);
+      if(j+1<lrows.length)lconnect(lkey(i,j),lkey(i,j+1),false);
+    }
+    const lcand=[...lneighbors.keys()].filter(i=>core.x.includes(columns[i%lnx])&&core.z.includes(lrows[Math.floor(i/lnx)])&&terrain(...lpoints[i]).water===undefined);
+    const lgate=lcand.reduce((a,b)=>Math.hypot(lpoints[a][0]-p.x,lpoints[a][1]-p.z)<Math.hypot(lpoints[b][0]-p.x,lpoints[b][1]-p.z)?a:b);
+    const lreached=new Set([lgate]),queue2=[lgate];
+    for(let i=0;i<queue2.length;i++)for(const node of lneighbors.get(queue2[i])??[]){if(lreached.has(node))continue;lreached.add(node);queue2.push(node);}
+    legacy={points:lpoints,reached:lreached,rows:lrows,nx:lnx,nz:lrows.length};
+  }
+  // 2026-12-10b 컴튼 : 예전 출발점이 새 바둑판 블럭 안에 떨어지는 바깥길(남쪽)은 길 머리만 바꾼다 —
+  // 새 바둑판 가장자리 마디(같은 높이)에서 출발해 땅을 따라 내려가다 예전 길에 합류. 합류점 뒤(갈림 · 이웃길 · 정비소 자리)는 예전 그대로.
+  const grid={points,reached,nx,nz};
+  // 2026-12-10d 웨스트포트 남쪽 바닷가 : 길이 바다 높이(0)에 붙으면 둘레 땅이 바다 아래로 깎여 물이 찬다 → 길 최저 1.9 m
+  const lowFloor=beach?p=>{const [u,v]=beach.local(p.x,p.z);return u>-1800&&u<1960&&v>430&&v<2160?1.9:-Infinity;}:null;
+  const profile=(pts,limit,y0)=>{   // route() 와 같은 높이 (원래 땅 · 평균 · 경사 한도), 출발 높이 y0
+    let L=0;
+    pts.forEach((p,i)=>{p.d=i?Math.hypot(p.x-pts[i-1].x,p.z-pts[i-1].z):0;L+=p.d;p.s=L;});
+    const raw=pts.map(p=>{const q=terrain(p.x,p.z);return Math.max((q.water??q.height)+.2,lowFloor?lowFloor(p):-Infinity);});
+    const avg=pts.map((p,i)=>{const a=Math.max(0,i-12),b=Math.min(pts.length-1,i+12);let t=0;for(let j=a;j<=b;j++)t+=raw[j];return t/(b-a+1);});
+    const lo=avg.slice(),up=avg.slice();
+    for(let i=1;i<pts.length;i++){const dl=pts[i].d*limit;lo[i]=Math.max(lo[i],lo[i-1]-dl);up[i]=Math.min(up[i],up[i-1]+dl);}
+    for(let i=pts.length-2;i>=0;i--){const dl=pts[i+1].d*limit;lo[i]=Math.max(lo[i],lo[i+1]-dl);up[i]=Math.min(up[i],up[i+1]+dl);}
+    pts.forEach((p,i)=>{const r=p.s*limit;p.y=Math.max(y0-r,Math.min(y0+r,between(up[i],lo[i],.32)));});
+    return L;
+  };
+  // 2026-12-10d WESTPORT BEACH : 해안도로(6차선) = 큰길(v 923)에서 해안선 따라 남동쪽, 남쪽 바깥길 위 한 점에서 끝. 바깥길은 그 점부터 시작.
+  const coastal=(street,guard)=>{
+    const P=street.points;let k=-1,err=Infinity;
+    for(let i=1;i<P.length-1;i++){
+      if(P[i].s<160)continue;if(P[i].s>=guard-24)break;
+      const [u,v]=beach.local(P[i].x,P[i].z),e=Math.abs(beach.dist(u,v)-beach.road);
+      if(e<err){err=e;k=i;}
+    }
+    if(k<0||err>45)return false;
+    const R=beach.roadLine,[ku,kv]=beach.local(P[k].x,P[k].z);
+    let i0=R.findIndex((p,i)=>i+1<R.length&&p[1]<=beach.top&&R[i+1][1]>beach.top);if(i0<0)return false;
+    const t=(beach.top-R[i0][1])/(R[i0+1][1]-R[i0][1]),cu=R[i0][0]+(R[i0+1][0]-R[i0][0])*t;
+    const node=columns.reduce((b,u)=>Math.abs(u-cu)<Math.abs(b-cu)?u:b,columns[0]),startU=Math.abs(node-cu)<45?node:cu;
+    let i1=R.length-1,best=Infinity;R.forEach((p,i)=>{const d=Math.hypot(p[0]-ku,p[1]-kv);if(d<best){best=d;i1=i;}});
+    const way=[[startU,beach.top],...R.slice(i0+1,i1).filter(p=>Math.hypot(p[0]-ku,p[1]-kv)>20&&p[1]>beach.top+20)];
+    const path=[...way.map(([u,v])=>beach.world(u,v)),[P[k].x,P[k].z]];
+    const H=q=>compton.heightWorld(q[0],q[1])??height;
+    const road=route('local',path,.2,beach.roadWidth,{origin:H(path[0]),destination:H(path.at(-1)),span:(raw,t,p)=>compton.heightWorld(p.x,p.z)??height});
+    road.district=name;road.compton=true;road.coastal=true;
+    list.push(road);beach.coastalRoad=road;beach.coastalStart=[startU,beach.top];beach.coastalEnd=[ku,kv];
+    const pts=P.slice(k);profile(pts,street.limit??.068,H([P[k].x,P[k].z]));
+    street.points=pts;street.length=pts.at(-1).s;
+    return true;
+  };
+  const reanchor=(street,axis,sign,guard)=>{
+    if(beach&&axis===1&&sign===1)return coastal(street,guard);
+    const P=street.points,S=[P[0].x,P[0].z];
+    let best=null,bd=Infinity;
+    for(const i of grid.reached){
+      const col=i%grid.nx,row=Math.floor(i/grid.nx);
+      if(!(axis===0?col===(sign<0?0:grid.nx-1):row===(sign<0?0:grid.nz-1)))continue;
+      const d=Math.hypot(grid.points[i][0]-S[0],grid.points[i][1]-S[1]);
+      if(d<bd){bd=d;best=i;}
+    }
+    if(best===null||bd<.5||bd>160)return false;
+    const A=grid.points[best],y0=compton.heightWorld?.(A[0],A[1])??P[0].y,limit=street.limit??.068;
+    for(let k=2;k<P.length-1;k++){
+      if(P[k].s>=guard-24)break;
+      const D=Math.hypot(P[k].x-A[0],P[k].z-A[1]);
+      if(P[k].s<160||!allowed(A,[P[k].x,P[k].z],false))continue;
+      const n=Math.max(3,Math.round(D/12)),head=[];
+      for(let i=0;i<n;i++){const t=i/n;head.push({x:A[0]+(P[k].x-A[0])*t,z:A[1]+(P[k].z-A[1])*t,y:0});}
+      const pts=[...head,...P.slice(k)];
+      let L=0;
+      pts.forEach((p,i)=>{p.d=i?Math.hypot(p.x-pts[i-1].x,p.z-pts[i-1].z):0;L+=p.d;p.s=L;});
+      // 높이 : route() 와 같은 방식(원래 땅 · 평균 · 경사 한도) — 출발은 컴튼 가장자리 마디 높이
+      const raw=pts.map(p=>{const q=terrain(p.x,p.z);return Math.max((q.water??q.height)+.2,lowFloor?lowFloor(p):-Infinity);});
+      const avg=pts.map((p,i)=>{const a=Math.max(0,i-12),b=Math.min(pts.length-1,i+12);let t=0;for(let j=a;j<=b;j++)t+=raw[j];return t/(b-a+1);});
+      const lo=avg.slice(),up=avg.slice();
+      for(let i=1;i<pts.length;i++){const dl=pts[i].d*limit;lo[i]=Math.max(lo[i],lo[i-1]-dl);up[i]=Math.min(up[i],up[i-1]+dl);}
+      for(let i=pts.length-2;i>=0;i--){const dl=pts[i+1].d*limit;lo[i]=Math.max(lo[i],lo[i+1]-dl);up[i]=Math.min(up[i],up[i+1]+dl);}
+      pts.forEach((p,i)=>{const r=p.s*limit;p.y=Math.max(y0-r,Math.min(y0+r,between(up[i],lo[i],.32)));});
+      street.points=pts;street.length=L;
+      return true;
+    }
+    return false;
+  };
+  const linkToGrid=(start)=>{   // 예전 출발점 → 가장 가까운 새 격자 마디 (5 m 넘게 떨어져 있으면 짧은 길)
+    if(!compton)return;
+    let best=null,bd=Infinity;
+    for(const i of reached){const d=Math.hypot(points[i][0]-start[0],points[i][1]-start[1]);if(d<bd){bd=d;best=i;}}
+    if(best===null||bd<.5||bd>160)return;
+    const link=route('local',[points[best],start],.04,9,{origin:height,destination:height,span:()=>height});
+    link.district=name;list.push(link);
+  };
   {
+    const {points,reached,rows,nx,nz}=legacy,at=atOrig;
     const scale=name==='Westport'?1.42:name==='Harborline'?1.22:1;
     for(const [axis,sign,offset] of [[0,1,.36],[1,1,-.39],[0,-1,-.31],[1,-1,.35]]){
       const border=axis===0?(sign<0?0:nx-1):(sign<0?0:nz-1);
@@ -919,18 +1160,22 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
         street.outer=true;
         list.push(street);
         outskirts.push(street);
+        const inside=compton&&v>compton.from+1e-6;
+        if(!inside)linkToGrid(path[0]);
         const neighborhood=street.points.find(q=>q.s>245*scale);
         if(neighborhood)neighborhoodJunctions.push(neighborhood);
         const junction=street.points.find(q=>q.s>street.length*.52);
         if(junction)outerJunctions.push(junction);
+        const moved=inside&&reanchor(street,axis,sign,Math.min(neighborhood?.s??Infinity,junction?.s??Infinity));
         const end=axis===0?at(u+sign*555*scale,v-sign*330):at(u-sign*330,v+sign*555*scale);
         if(junction&&allowed([junction.x,junction.z],end,false)){
-          const branch=route('local',[[junction.x,junction.z],end],.078,7,{origin:junction.y});
+          const branch=route('local',[[junction.x,junction.z],end],.078,7,{origin:junction.y,floor:lowFloor??undefined});
           branch.district=name;
           branch.outer=true;
           list.push(branch);
           outskirts.push(branch);
         }
+        if(inside&&!moved)linkToGrid(path[0]);
         break;
       }
     }
@@ -946,7 +1191,7 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
     const mid=[mx+rx/radius*340,mz+rz/radius*340];
     const path=[[a.x,a.z],mid,[b.x,b.z]];
     if(!allowed(path[0],mid,false)||!allowed(mid,path[2],false))continue;
-    const street=route('local',path,.069,8,{origin:a.y,destination:b.y});
+    const street=route('local',path,.069,8,{origin:a.y,destination:b.y,floor:lowFloor??undefined});
     street.district=name;
     street.outer=true;
     list.push(street);
@@ -965,7 +1210,7 @@ function buildCityRoads(list,name,parent,ref,offset,angle,step,radius){
     const start=[a.x,a.z],end=[b.x,b.z];
     const length=Math.hypot(a.x-mid[0],a.z-mid[1])+Math.hypot(b.x-mid[0],b.z-mid[1]);
     if(Math.abs(a.y-b.y)>length*.06||!allowed(start,mid,false)||!allowed(mid,end,false))continue;
-    const street=route('local',[start,mid,end],.065,10,{origin:a.y,destination:b.y});
+    const street=route('local',[start,mid,end],.065,10,{origin:a.y,destination:b.y,floor:lowFloor??undefined});
     street.district=name;
     street.outer=true;
     street.neighborhood=true;
@@ -1079,6 +1324,25 @@ function* settleHighways(list,districts){
         const reach=need*.5,turn=.5,c=Math.cos(turn),s=Math.sin(turn);
         const mid=[e.x+(ox*c-oz*s)*reach,e.z+(ox*s+oz*c)*reach];
         try{
+          if(road.id==='canyon'&&atEnd&&near.district==='Solara'){
+            // One broad descending bend. Match the incoming tangent and land on the existing street.
+            const prev=P.at(-2),tx=(e.x-prev.x)/e.d,tz=(e.z-prev.z)/e.d;
+            const radius=need/(2*Math.PI),last=near.q,points=[];
+            let length=0;
+            for(let j=0;j<=320;j++){
+              const t=j/320,a=t*2*Math.PI,u=t*t*(3-2*t);
+              const along=radius*Math.sin(a),across=radius*(1-Math.cos(a));
+              const x=e.x+tx*along+tz*across+(last.x-e.x)*u;
+              const z=e.z+tz*along-tx*across+(last.z-e.z)*u;
+              const b=points.at(-1),d=b?Math.hypot(x-b.x,z-b.z):0;
+              length+=d;points.push({x,z,d,s:length});
+            }
+            // Ease into the descent and level out before the junction.
+            const k=.08,fall=t=>t<k?t*t/(2*k):t>1-k?1-k-(1-t)**2/(2*k):t-k/2;
+            for(const p of points)p.y=between(e.y,last.y,fall(p.s/length)/(1-k));
+            list.push({id:'local',width:road.width,limit:.06,length,points,access:true,district:near.district,link:road.id});
+            continue;
+          }
           const link=route('local',[[e.x,e.z],mid,[near.q.x,near.q.z]],.06,Math.min(road.width,12),{origin:e.y,destination:near.q.y});
           link.access=true;link.district=near.district;link.link=road.id;
           list.push(link);
@@ -1247,7 +1511,8 @@ export function* createRoadsSteps(start){
   yield;
   const east=branch('east',eastern,main,[-11350,-5560],.051,13,{pins:[[-10450,-10150,140]]});
   yield;
-  const coast=branch('coast',northCoast,east,[-5790,-10170],.047,11);
+  const coast=branch('coast',northCoast,east,[-5790,-10170],.047,11,{destination:24});
+  {const e=coast.points.at(-1);[e.x,e.z]=hudsonEnd;}   // 허드슨 다리 앞에서 끝난다
   yield;
   const pacificRoad=branch('pacific',pacific,main,[-21100,-3600],.058,13,{pins:[[-22100,-7750,200]]});
   yield;
@@ -1271,13 +1536,14 @@ export function* createRoadsSteps(start){
   const rushmore={parking,overlook,mountain,junction,approach};
   const join=main.points[0];
   yield;
-  const bridge=route('bridge',[[start.x,start.z],[join.x,join.z]],.055,16,{
+  const bridge=route('bridge',[[start.x,start.z],[join.x,join.z]],.055,32,{   // 2026-11-28 : 마이애미 ↔ 미국 대륙 연결교 왕복 8차선 (예전 16m · 4차선)
     origin:start.y,destination:join.y,
     span:(_raw,t)=>between(start.y,join.y,t)+28*Math.sin(Math.PI*t)**2,
   });
   yield;
   yield;
   const summit=summitRoad(ridge,pacificRoad);
+  bayReroute(pacificRoad,terrain,[summit]);   // 2027-01-01 : 베이크레스트 서쪽 길 → 붉은 다리 → 북쪽 산길
   const list=[bridge,main,canyon,ridge,east,coast,pacificRoad,north,approach,summit];
   const districts=[];
   const grids=[
@@ -1288,15 +1554,15 @@ export function* createRoadsSteps(start){
     ['Lakefront',east,[-10450,-10150], [25,-460], .03, 128, 3],
     ['Iron Junction',east,[-7500,-10700], [-580,-160], .27, 105, 2],
     ['Union Capital',east,[-5570,-9600], [-1410,-60], .10, 130, 2],
-    ['Harborline',coast,[-4420,-11280], [-695,-170], -.18, 115, 3],
   ];
   for(const [name,parent,ref,offset,angle,step,radius] of grids){
     yield;
-    const city=buildCityRoads(list,name,parent,ref,offset,angle,step,radius);
+    const city=buildCityRoads(list,name,parent,ref,offset,angle,step,radius);ironMode(true);
     if(city)districts.push(city);
   }
+  yield;districts.push(buildHarborline(list,coast,route));   // 하버라인은 자기 틀로 (harborline-terrain.mjs)
   yield;
-  const touches=yield* settleHighways(list,districts);
+  const touches=yield* settleHighways(list,districts.filter(d=>!d.bay));
   yield;
   const observatorySite={x:-34610,y:109,z:-4770,angle:.16,w:112,d:86};
   const westportRoads=list.filter(road=>road.district==='Westport');
@@ -1313,25 +1579,11 @@ export function* createRoadsSteps(start){
   list.push(observatoryApproach);
   const observatory={site:observatorySite,approach:observatoryApproach,junction:observatoryJunction};
   yield;
-  const gateStart=closest(list.filter(road=>road.district==='Baycrest').flatMap(road=>[road.points[0],road.points.at(-1)]),goldenGate.start);
-  if(Math.hypot(gateStart.x-goldenGate.start[0],gateStart.z-goldenGate.start[1])>6)
-    throw new Error('Golden Gate approach lost its Baycrest street');
-  const gateDeck=goldenGate.deck,gateFrom=gateStart.y;
-  const gateRoad=route('golden-gate',[[gateStart.x,gateStart.z],gatePoint(goldenGate.end)],.05,16,{
-    origin:gateFrom,destination:gateDeck,
-    span:(_raw,t,p)=>{
-      const s=t*goldenGate.end;
-      const crown=s>goldenGate.anchorSouth&&s<goldenGate.anchorNorth
-        ?2.4*Math.sin(Math.PI*(s-goldenGate.anchorSouth)/(goldenGate.anchorNorth-goldenGate.anchorSouth)):0;
-      return between(gateFrom,gateDeck,smooth(0,240,s))+crown;
-    },
-  });
-  gateRoad.access=true;
-  gateRoad.suspension=[goldenGate.towerSouth-150,goldenGate.towerNorth+150];
-  list.push(gateRoad);
-  const [vx,vz]=gatePoint(goldenGate.end+44);
+  // 2027-01-01 : 붉은 다리는 국도(pacific)가 그대로 건넌다. s 는 다리 남쪽 끝부터
+  const gateRoad={...pacificRoad,points:pacificRoad.points.filter(p=>p.s>=pacificRoad.bay.deckFrom-1&&p.s<=pacificRoad.bay.deckTo+1).map(p=>({...p,s:p.s-pacificRoad.bay.deckFrom}))};
+  const [vx,vz]=gatePoint(goldenGate.end+70,-54);
   const gate={...goldenGate,road:gateRoad,
-    vista:{x:vx,z:vz,y:gateDeck+.05,angle:Math.atan2(goldenGate.dir[1],goldenGate.dir[0]),w:88,d:74}};
+    vista:{x:vx,z:vz,y:goldenGate.deck+5.6,angle:Math.atan2(goldenGate.dir[1],goldenGate.dir[0]),w:92,d:44}};
   yield;
   const riverApproaches=new Map();
   for(const road of list){
@@ -1354,6 +1606,41 @@ export function* createRoadsSteps(start){
   }
   for(const road of list){clearRiver(road);yield;}
   yield* fixCrossings(list,touches);
+  // Preserve the through route and three distributed city streets on each bank.
+  // Cut the actual centerlines before spatial indexing, navigation and paving.
+  const crossings={};
+  for(const [name,avenues] of Object.entries({'Iron Junction':[-418,-78,386],'Union Capital':[-1126,-489,269]})){
+    const city=districts.find(c=>c.name===name),cos=Math.cos(city.angle),sin=Math.sin(city.angle);
+    const candidates=[];
+    for(const road of list){
+      if(road.district!==name||road.access)continue;
+      const wet=road.points.map(p=>terrain(p.x,p.z).zone==='river');
+      const channel=road.points.filter((_,i)=>wet[i]);
+      if(!channel.length)continue;
+      const p=channel[channel.length>>1];
+      candidates.push({road,wet,u:(p.x-city.x)*cos+(p.z-city.z)*sin,v:-(p.x-city.x)*sin+(p.z-city.z)*cos,iron:!!terrain(p.x,p.z).iron});
+    }
+    const old=candidates.filter(e=>!e.iron),keep=new Set(avenues.map(x=>old.reduce((a,b)=>Math.abs(a.u-x)<Math.abs(b.u-x)?a:b)));
+    if(name==='Iron Junction')for(const [u,v] of ironBridges){const fresh=candidates.filter(e=>e.iron);if(!fresh.length)break;const b=fresh.reduce((a,b)=>Math.hypot(a.u-u,a.v-v)<Math.hypot(b.u-u,b.v-v)?a:b);if(Math.hypot(b.u-u,b.v-v)<70)keep.add(b);}   // 새 강 다리
+    crossings[name]=[...keep].map(e=>Math.round(e.u));
+    for(const item of candidates){
+      if(keep.has(item))continue;
+      const {road,wet}=item,pieces=[];let points=[],length=0;
+      const flush=()=>{
+        if(length>18)pieces.push({...road,points,length,bankStart:points[0].x!==road.points[0].x||points[0].z!==road.points[0].z,bankEnd:points.at(-1).x!==road.points.at(-1).x||points.at(-1).z!==road.points.at(-1).z});
+        points=[];length=0;
+      };
+      road.points.forEach((p,i)=>{
+        if(wet[i]||wet[i-1]||wet[i+1]||wet[i-2]||wet[i+2])return flush();
+        const prev=points.at(-1),d=prev?Math.hypot(p.x-prev.x,p.z-prev.z):0;
+        length+=d;points.push({...p,s:length,d});
+      });
+      flush();
+      for(const roads of [list,city.outskirts]){
+        const k=roads.indexOf(road);if(k!==-1)roads.splice(k,1,...pieces);
+      }
+    }
+  }
   const grid=new Map();
   function indexRoad(road){
     const p=road.points;
@@ -1369,9 +1656,121 @@ export function* createRoadsSteps(start){
     }
   }
   for(const road of list){indexRoad(road);yield;}
+  // Two undivided, public surface routes. Keep the original trunk profiles fixed.
+  const tie=(road,x,z)=>closest(road.points,[x,z]);
+  const cityTie=(name,x,z)=>closest(list.filter(r=>r.district===name&&!r.access).flatMap(r=>r.points),[x,z]);
+  const drives=[
+    ['pine-pass',tie(pacificRoad,-35760,-6270),tie(coast,...hudsonEnd),.086,[
+      [-34800,-6540],[-34000,-6310],[-33450,-6720],[-33520,-7420],[-32850,-7920],[-32200,-8750],
+      [-31700,-9210],[-32600,-9900],[-32200,-10600],[-31200,-10300],[-30600,-10900],[-31300,-11600],[-30900,-12150],
+      [-30150,-11750],[-29500,-12300],[-29800,-13300],[-29200,-13900],[-28000,-13100],[-27300,-12950],[-26600,-12600],
+      [-26150,-14100],[-25600,-13400],[-25100,-13000],[-24600,-13700],[-24800,-14650],[-24100,-15690],[-23100,-15580],[-22800,-14400],
+      [-22250,-13900],[-22650,-12800],[-21800,-12400],[-21400,-13500],[-20800,-14100],[-19600,-14450],
+      [-18700,-13850],[-17600,-14000],[-16600,-14650],[-15700,-14550],[-14900,-14000],
+      [-13800,-14100],[-12500,-14250],[-11150,-14650],[-10400,-15420],[-10500,-16500],
+      [-10150,-17500],[-10800,-18700],[-10900,-19850],[-10200,-20470],[-8200,-20700],[-6850,-20600],
+      [-6020,-20600],[-5070,-20420],[-4540,-19970],[-3560,-19660],[-2860,-19130]
+    ]],
+    ['river-vale',cityTie('Westport',-33684,-2115),tie(coast,-3070,-16950),.048,[
+      [-32700,-1830],[-30700,-1950],[-29300,-2180],[-28200,-2770],[-27050,-3290],[-26250,-4280],[-25400,-5450],
+      [-23200,-6350],[-21400,-6920],[-19700,-6750],[-17500,-6740],[-16600,-7400],
+      [-16480,-8840],[-16070,-9850],[-15630,-10560],[-15445,-11200],[-15750,-11800],[-16050,-12280],[-15980,-12570],[-15630,-12640],[-15170,-12150],[-14870,-11300],[-14350,-10670],[-12300,-10150],
+      [-10300,-10600],[-8930,-10930],[-7840,-11400],[-6580,-11570],[-5360,-12220],[-4700,-13300],
+      [-4510,-13980],[-3740,-14150],[-3020,-14360],[-2640,-14970],[-2740,-15840],[-2890,-16510]
+    ]]
+  ];
+  // Fit bends to the slope, then round the control polygon and sample at road resolution.
+  function contourPath(path){
+    const knots=[path[0]];
+    for(let i=1;i<path.length;i++){
+      const [x,z]=path[i-1],[u,v]=path[i],D=Math.hypot(u-x,v-z);
+      const n=x<-15700&&i>1?Math.max(1,Math.round(D/440)):1;
+      for(let j=1;j<n;j++){
+        const t=j/n,X=x+(u-x)*t,Z=z+(v-z)*t,ux=(z-v)/D,uz=(u-x)/D;
+        const delta=terrain(X+ux*90,Z+uz*90).height-terrain(X-ux*90,Z-uz*90).height;
+        const offset=Math.sin(i*4.7+j*2.65)*118+Math.cos(i*1.55+j)*54-Math.max(-62,Math.min(62,delta*.54));
+        knots.push([X+ux*offset,Z+uz*offset]);
+      }
+      knots.push([u,v]);
+    }
+    let curve=knots;
+    for(let it=0;it<4;it++){
+      const next=[curve[0]];
+      for(let i=1;i<curve.length;i++){
+        const a=curve[i-1],b=curve[i];
+        for(const t of [.25,.75])next.push([between(a[0],b[0],t),between(a[1],b[1],t)]);
+      }
+      next.push(curve.at(-1));curve=next;
+    }
+    const out=[curve[0]];
+    for(let i=1;i<curve.length;i++){
+      const a=curve[i-1],b=curve[i],n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/12);
+      for(let j=1;j<=n;j++)out.push([between(a[0],b[0],j/n),between(a[1],b[1],j/n)]);
+    }
+    return out;
+  }
+  for(const [id,from,to,grade,via] of drives){
+    const path=[[from.x,from.z],...via,[to.x,to.z]];
+    const r=route(id,id==='pine-pass'?contourPath(path):path,grade,17,{origin:from.y,destination:to.y});
+    r.national=true;
+    const P=r.points,low=P.map((p,i)=>{
+      const w=terrain(p.x,p.z);
+      return i===0||i===P.length-1?p.y:w.water===undefined?-Infinity:w.water+5;
+    }),high=low.map((_,i)=>i===0||i===P.length-1?P[i].y:Infinity);
+    function constrain(){
+      for(const inc of [1,-1])for(let i=inc>0?1:P.length-2;i>=0&&i<P.length;i+=inc){
+        const dy=grade*P[Math.max(i,i-inc)].d;
+        low[i]=Math.max(low[i],low[i-inc]-dy);
+        high[i]=Math.min(high[i],high[i-inc]+dy);
+      }
+    }
+    constrain();
+    // Respect existing pavements, retaining grade separation on overpasses.
+    const ties=[];
+    for(let i=1;i<P.length;i++){
+      const a=P[i-1],b=P[i],dx=b.x-a.x,dz=b.z-a.z;
+      const bucket=grid.get(Math.floor(a.x/gridSize)*100003+Math.floor(a.z/gridSize))??[];
+      for(const q of bucket){
+        const det=dx*q.dz-dz*q.dx;
+        if(Math.abs(det)<.001)continue;
+        const x=q.a.x-a.x,z=q.a.z-a.z,u=(x*q.dz-z*q.dx)/det,v=(x*dz-z*dx)/det;
+        if(u<0||u>1||v<0||v>1)continue;
+        const y=between(q.a.y,q.b.y,v),goal=between(a.y,b.y,u);
+        if(Math.abs(goal-y)>120)continue;
+        ties.push({i,u,y,delta:Math.abs(goal-y)});
+      }
+    }
+    for(const {i,y} of ties.sort((a,b)=>a.delta-b.delta)){
+      if(i<3||i>P.length-4||low[i]>y||high[i]<y||low[i-1]>y||high[i-1]<y)continue;
+      low[i]=high[i]=low[i-1]=high[i-1]=y;constrain();
+    }
+    for(let i=0;i<P.length;i++)P[i].y=Math.max(low[i],Math.min(high[i],P[i].y));
+    // Shorten dry viaducts by following the ground wherever the ruling grade permits.
+    for(let i=1;i<P.length-1;i++){
+      const p=P[i],g=terrain(p.x,p.z);
+      if(g.water===undefined)p.y=Math.max(low[i],Math.min(p.y,g.height+32));
+    }
+    for(const inc of [1,-1])for(let i=inc>0?1:P.length-2;i>=0&&i<P.length;i+=inc){
+      P[i].y=Math.min(P[i].y,P[i-inc].y+grade*P[Math.max(i,i-inc)].d);
+    }
+    for(let pass=0;pass<24;pass++){
+      const Y=P.map(p=>p.y);
+      for(let i=1;i<P.length-1;i++){
+        const p=P[i],d=p.d,e=P[i+1].d;
+        p.y=Math.max(low[i],Math.min(high[i],(Y[i]+(Y[i-1]*e+Y[i+1]*d)/(d+e))*.5));
+      }
+    }
+    list.push(r);indexRoad(r);yield;
+  }
+
   function addBlockStreet(city,points,purpose){
-    const height=city.height,profile={origin:height,destination:height,span:()=>height};
-    const street=route('local',points,.04,6.5,profile);
+    const height=city.height,hw=city.plan?.compton?.heightWorld??city.heightWorld,H=(x,z)=>hw?.(x,z)??height;
+    const slope=!!hw&&points.some(q=>hw(q[0]??q.x,q[1]??q.z)!==undefined);   // 2026-12-10c 컴튼 안 : 땅 높이를 따라
+    const first=points[0],last=points.at(-1);
+    const profile=slope?{origin:H(first[0]??first.x,first[1]??first.z),destination:H(last[0]??last.x,last[1]??last.z),span:(raw,t,p)=>H(p.x,p.z)}
+      :{origin:height,destination:height,span:()=>height};
+    const street=route('local',points,slope?.2:.04,6.5,profile);
+    if(slope)street.compton=true;
     street.district=city.name;
     street.blockStreet=true;
     street.purpose=purpose;
@@ -1379,7 +1778,54 @@ export function* createRoadsSteps(start){
     list.push(street);indexRoad(street);
   }
   function finishCityStreets(){for(const _ of finishCityStreetsSteps());}
+  const bankParks=[];
   function* finishCityStreetsSteps(){
+    // Convert the last block of every retired crossing before paving and routing.
+    // The planning pass has reserved these strips, so no lots consume the park.
+    for(let pass=0;pass<4;pass++){
+    const parks=[],removed=new Set();
+    for(const road of list){
+      if(!road.bankStart&&!road.bankEnd)continue;
+      const P=road.points,hits=[];
+      for(let i=1;i<P.length;i++){
+        const a=P[i-1],b=P[i],dx=b.x-a.x,dz=b.z-a.z;
+        for(const q of grid.get(Math.floor(a.x/gridSize)*100003+Math.floor(a.z/gridSize))??[]){
+          if(q.road===road||removed.has(q.road))continue;
+          const det=dx*q.dz-dz*q.dx;
+          if(Math.abs(det)<.28*b.d*q.b.d)continue;
+          const x=q.a.x-a.x,z=q.a.z-a.z,u=(x*q.dz-z*q.dx)/det,v=(x*dz-z*dx)/det;
+          if(u<-.0001||u>1.0001||v<-.0001||v>1.0001||Math.abs(between(a.y,b.y,u)-between(q.a.y,q.b.y,v))>1.05)continue;
+          const t=Math.min(1,Math.max(0,u));
+          hits.push({x:a.x+t*dx,z:a.z+t*dz,y:between(a.y,b.y,t),s:between(a.s,b.s,t),margin:q.road.width/2+2.4});
+        }
+      }
+      const start=road.bankStart?hits[0]:P[0],end=road.bankEnd?hits.at(-1):P.at(-1);
+      function park(a,b,margin){
+        if(!a||!b||pass&&Math.hypot(a.x-b.x,a.z-b.z)<.05)return;
+        parks.push({a,b,margin,city:road.district});
+      }
+      if(!start||!end||end.s-start.s<1){
+        removed.add(road);park(P[0],P.at(-1),1);continue;
+      }
+      if(road.bankStart)park(start,P[0],start.margin);
+      if(road.bankEnd)park(end,P.at(-1),end.margin);
+      const pts=[start,...P.filter(p=>p.s>start.s+.01&&p.s<end.s-.01),end];
+      road.length=end.s-start.s;
+      road.points=pts.map((p,i)=>({...p,d:i?p.s-pts[i-1].s:0,s:p.s-start.s}));
+    }
+    for(const roads of [list,...districts.map(c=>c.outskirts).filter(Boolean)])
+      for(let i=roads.length-1;i>=0;i--)if(removed.has(roads[i]))roads.splice(i,1);
+    if(pass&&!parks.length)break;
+    for(const [key,bucket] of grid){
+      const kept=bucket.filter(q=>!q.road.bankStart&&!q.road.bankEnd);
+      if(kept.length!==bucket.length)grid.set(key,kept);
+    }
+    for(const r of list)if(r.bankStart||r.bankEnd)indexRoad(r);
+    bankParks.push(...parks);
+    if(!parks.length)break;
+    }
+
+
     for(const road of list){
       yield;
       const junctions=[];
@@ -1453,5 +1899,5 @@ export function* createRoadsSteps(start){
         }
     return [...nearby].map(({a,b,road})=>[a.x,a.z,b.x,b.z,road.width]);
   }
-  return {list,nearest,districts,segmentsNear,addBlockStreet,finishCityStreets,finishCityStreetsSteps,rushmore,observatory,gate};
+  return {bankParks,crossings,list,nearest,districts,segmentsNear,addBlockStreet,finishCityStreets,finishCityStreetsSteps,rushmore,observatory,gate};
 }

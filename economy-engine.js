@@ -1,3 +1,4 @@
+import {dealerForVehicle,standingAtDealer} from './dealer-stock.js';
 import {randomUUID, randomInt} from 'node:crypto';
 import {JOBS,jobPayout,cleanJobSave} from './economy-job-core.js';
 import {EXCHANGE as TIDE,contractScore,distance} from './heist-layout.js';
@@ -10,6 +11,7 @@ import {AIRPORTS_LAYOUT,airportTerminal,airportDestination} from './airport-layo
 import {taxiCommand} from './leisure-taxi.js';
 import {nwWater,nwRodShopNear,nwRecordRule} from './northwest-economy.js';
 import {passDiscount,passAfterCommand,passClaim,passState,passNoteDiscount} from './battlepass.js';   // 2026-11-21 배틀패스 : 프리미엄 20% 할인 · 활동 XP · 보상   // 2026-11-18 미국 대륙 맵 : 낚시 물 · 낚싯대 상점
+import {bayStayCommand} from './baycrest-stay.js';   // 2027-01-01 베이크레스트 펜트하우스 · 호텔 구독
 
 export class EconomyError extends Error {
   constructor(code, message, status=400){super(message);this.code=code;this.status=status;}
@@ -24,7 +26,7 @@ const add=(o,k,id)=>{o[k]=[...new Set([...list(o[k]),id])];};
 const entry=(a,id)=>list(a).find(x=>String(x.id)===String(id))||fail('unknown-item','등록되지 않은 상품입니다.');
 const paint=x=>Number.isInteger(x)&&x>=0&&x<=0xffffff?x:0xffffff;
 let PASS_RATE=0,PASS_SAVED=0;   // 배틀패스 할인율 (applyCommand 한 번 동안만)
-const charge=(s,n)=>{if(PASS_RATE>0&&money(n)&&n>0){const d=n-Math.floor(n*(1-PASS_RATE));PASS_SAVED+=d;n-=d;}if(!money(n))fail('invalid-price','가격을 확인할 수 없어요. 잠시 후 다시 시도해 주세요.',503);if(s.property.cash<n)fail('insufficient-funds','잔액이 부족해요.',409);s.property.cash-=n;return n;};
+const charge=(s,n,fixed=false)=>{if(!fixed&&PASS_RATE>0&&money(n)&&n>0){const d=n-Math.floor(n*(1-PASS_RATE));PASS_SAVED+=d;n-=d;}if(!money(n))fail('invalid-price','가격을 확인할 수 없어요. 잠시 후 다시 시도해 주세요.',503);if(s.property.cash<n)fail('insufficient-funds','잔액이 부족해요.',409);s.property.cash-=n;return n;};
 const credit=(s,n)=>{if(!money(n)||!money(s.property.cash+n))fail('balance-overflow','잔액 한도를 초과합니다.');s.property.cash+=n;};
 // 출석 보상표 (2026-10-18) : 1일차 $100,000 + 로열 볼트(영웅 · 레전더리) 뽑기권 2장 · 2~7일차 $20,000~$70,000 · 7일 연속 출석하면 7일차 $770,000
 // 스킨 = 총 1개 (2026-10-18) : 스킨 1장은 총 1자루에만 영구히 입힌다 · 중복은 장수(stock)로 쌓이고 1장씩 팔 수 있다 (등급별 소액)
@@ -35,6 +37,13 @@ export const ATTENDANCE=Object.freeze([{cash:100000,tickets:{royal:2}},{cash:200
 export const saleRefund=paid=>Math.floor(paid/5)*2+Math.floor((paid%5)*2/5);
 
 // All physical assets carry a server-generated identity independent of model/paint.
+// 거실 차 전시를 할 수 있는 집 : 내 펜트하우스 (도시 빌딩 · 마이애미 타워 · AURELIS · 베이크레스트)
+function showcaseHome(p,id,catalog){
+ if(typeof id!=='string'||id.length>80)fail('invalid-command','집을 확인해 주세요.');
+ const f=/^aurelis-ph-(\d+)$/.exec(id);if(f){if(!owns(p.pent?.owned,+f[1]))fail('not-owner','내 펜트하우스가 아닙니다.',403);return id;}
+ if(id.startsWith('bay:')){if(!owns(p.baycrest?.owned,id.slice(4)))fail('not-owner','내 펜트하우스가 아닙니다.',403);return id;}
+ const h=entry(catalog.homes,id);if(!h.showcase)fail('invalid-interior','펜트하우스에서만 만들 수 있어요.');if(!owns(p.homes,h.id))fail('not-owner','내 펜트하우스가 아닙니다.',403);return id;
+}
 export function assetSlots(p){
  const out=[];const arrays=(obj,prefix)=>{for(const [id,a] of Object.entries(obj||{}))for(const r of list(a))if(r&&typeof r==='object')out.push({r,where:prefix+id,remove:()=>a.splice(a.indexOf(r),1)});};
  arrays(p.cars,'car:');arrays(p.pent?.cars,'pent:');arrays(p.hangars?.planes,'plane:');
@@ -89,7 +98,7 @@ export function tuningCost(o,n,P){let v=0;const a=o.t||{},b=n.t||{};if(n.c!==o.c
 
 // The server accepts intents, never client totals, cash, ownership lists or paid prices.
 import {claimNpcCash} from './npc-cash.js';
-export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID,roll=n=>randomInt(n),plan=null,proof=null,huntProof=null,cueProof=null,heistProof=null,fishingProof=null,coupons={},observation=null}={}){
+export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID,roll=n=>randomInt(n),plan=null,proof=null,huntProof=null,cueProof=null,heistProof=null,fishingProof=null,coupons={},observation=null,editionSold=null,dealerStockOpen=false}={}){
  if(!account||account.schema!==1)fail('invalid-account','계정 정보를 불러올 수 없습니다.',503);
  const s=copy(account),p=s.property;let spent=0,result={},flightSave=null,taxiPosition=null;
  PASS_RATE=passDiscount(s,cmd?.type,now);PASS_SAVED=0;
@@ -224,15 +233,16 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   if(cmd.kind==='sv_sovrano')fail('founders-only','판매 중지 · 최초 가입자 200명 전용 차량입니다.',409);
   if(cmd.kind==='tz_lanza')fail('limited-package-only','SVR 67은 리미티드 패키지 전용 차량입니다. 현재 판매 준비 중입니다.',409);
   const K=entry(catalog.vehicles,cmd.kind),type=K.type;
-  // Only the financial district studio sells NIGHTFORGE. Use the relay position, never client coordinates.
-  if(K.id==='nf_bastion900'||K.id==='nf_velion'||K.id==='nf_s9_noir'||K.name?.startsWith('NIGHTFORGE ')){
-   const stand=K.id==='nf_bastion900'?[-35677.986,-2854.396]:K.id==='nf_velion'?[-35671.5653,-2852.7033]:K.id==='nf_s9_noir'?[-35673.254,-2859.3223]:K.id==='nf_auvx7'?[-35666.8283,-2858.5904]:K.id==='nf_vxr1'?[-35679.2056,-2861.8528]:null;
-   const o=observation;
-   if(cmd.dealer!=='nightforge-la'||!o||![o.at,o.x,o.y,o.z].every(Number.isFinite)||
-      now-o.at>3000||o.at>now+500||o.car||!(o.hp>0)||Math.abs(o.y-50.306)>2.8||
-      !stand||Math.hypot(o.x-stand[0],o.z-stand[1])>4.15)
-     fail('nightforge-store-only','LA 금융가 NIGHTFORGE 매장 전시차 앞에서 구매해 주세요.',409);
+  const dealer=dealerForVehicle(K);
+  if(dealer&&(cmd.dealer!==dealer.id||!standingAtDealer(dealer,observation,now)))
+   fail(dealer.code,dealer.message,409);
+  if(K.edition){
+   const {cap}=K.edition;
+   if(!Number.isSafeInteger(editionSold)||editionSold<0)fail('stock-unavailable','한정 판매 수량을 확인할 수 없어요.',503);
+   if(editionSold>=cap)fail('sold-out','한정 수량이 모두 판매됐어요.',409);
+   if(cmd.color!==K.paint)fail('fixed-edition','한정판 출고색을 확인해 주세요.');
   }
+  if(dealer&&!dealerStockOpen)fail('dealer-out-of-stock','지금은 재고가 없어요',409);
   if(K.sale===false)fail('not-for-sale','상점에서 판매하지 않는 차량입니다.');if(K.id==='war_drone')fail('invalid-command','드론 라이선스 구매를 이용해 주세요.');
   if(type==='boat'){p.boats??={seq:0,boats:[]};if(list(p.boats.boats).length>=200)fail('capacity','보유 한도입니다.');}
   let target;if(type==='car'||type==='plane')target=garage(p,catalog,cmd.home,type);
@@ -240,8 +250,9 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   if(type==='heli'){const pf=aurelisPadHome(cmd.home);if(pf){if(!owns(p.pent?.owned,pf))fail('not-owner','내 헬리패드가 아닙니다.',403);}else{const h=entry(catalog.homes,cmd.home);if(!owns(p.homes,cmd.home)||!h.heli)fail('not-owner','내 헬리패드가 아닙니다.',403);}p.helis??={};if(p.helis[cmd.home])fail('capacity','헬리패드가 이미 차 있습니다.',409);}
   const rim=cmd.nfRim??0;
   if(![0,1,2,3].includes(rim)||(rim&&!['nf_bastion900','nf_velion','nf_s9_noir','nf_auvx7','nf_vxr1'].includes(K.id)))fail('invalid-command','휠 옵션을 확인해 주세요.');
-  spent=charge(s,K.price+(rim?300000:0));const r={a:uuid(),k:K.id,p:spent,c:paint(cmd.color)};
+  spent=charge(s,K.price+(rim?300000:0),!!K.edition);const r={a:uuid(),k:K.id,p:spent,c:paint(cmd.color)};
   if(rim)r.nfRim=rim;
+  if(K.edition)r.editionNo=editionSold+1;
   if(K.fuel)r.f=K.fuel.capacity;
   if(type==='boat'){r.id='boat-'+(++p.boats.seq);r.col=r.c;p.boats.boats.push(r);}
   else if(type==='plane'){r.id='air-'+(p.hangars.seq=(p.hangars.seq||0)+1);target.a.push(r);}
@@ -253,6 +264,8 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
   const refund=saleRefund(a.r.p);a.remove();credit(s,refund);result={refund};break;
  }
  case 'buy.home':{const h=entry(catalog.homes,cmd.id);if(owns(p.homes,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p,'homes',h.id);p.cars??={};p.cars[h.id]=[];p.designs??={};p.designs[h.id]=(h.bunker?catalog.bunkerDesigns:catalog.homeDesigns)?.includes(cmd.design)?cmd.design:h.bunker?'military':'coastal';if(!Object.hasOwn(p,'spawn')&&!p.pent?.spawn)p.spawn=h.id;break;}
+ case 'buy.showcase':{const id=showcaseHome(p,cmd.id,catalog);p.showcase??={};if(Object.hasOwn(p.showcase,id))fail('already-owned','이미 만든 전시대예요.',409);spent=charge(s,catalog.showcasePrice);p.showcase[id]=null;result={showcase:id};break;}   // 2027-01-01 펜트하우스 거실 차 전시
+ case 'showcase.car':{const id=showcaseHome(p,cmd.id,catalog);if(!p.showcase||!Object.hasOwn(p.showcase,id))fail('needs-option','먼저 거실 차 전시를 만들어 주세요.',409);const a=cmd.asset??null;if(a!==null){if(typeof a!=='string'||a.length>80)fail('invalid-command','차를 확인해 주세요.');const x=asset(p,a),K=entry(catalog.vehicles,x.r.k);if(K.type!=='car')fail('invalid-command','차만 전시할 수 있어요.');for(const k of Object.keys(p.showcase))if(p.showcase[k]===a)p.showcase[k]=null;}p.showcase[id]=a;result={showcase:id,asset:a};break;}
  case 'buy.hangar':{const h=entry(catalog.hangars,cmd.id);p.hangars??={owned:[],planes:{},seq:0};if(owns(p.hangars.owned,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.hangars,'owned',h.id);p.hangars.planes??={};p.hangars.planes[h.id]=[];break;}
  case 'buy.penthouse':{const h=list(catalog.penthouses).find(h=>h.floor===cmd.floor)||fail('unknown-item','없는 층입니다.');p.pent??={owned:[],cars:{},rooms:{}};if(owns(p.pent.owned,h.floor))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.pent,'owned',h.floor);break;}
  case 'buy.estate':{const h=entry(catalog.estates,cmd.id);p.estates??={owned:[],theme:{}};if(owns(p.estates.owned,h.id))fail('already-owned','이미 보유 중입니다.',409);spent=charge(s,h.price);add(p.estates,'owned',h.id);p.estates.theme??={};result={estate:h.id};break;}
@@ -269,7 +282,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
  case 'buy.armor':{const q=catalog.armor[cmd.index];if(!q)fail('unknown-item','없는 방탄복입니다.');if((p.armor||0)>=q.v)fail('already-owned','현재 방탄복으로 충분합니다.',409);spent=charge(s,q.p);p.armor=q.v;break;}
  case 'buy.parts':{if(!owns(p.guns,cmd.weapon))fail('not-owner','내 무기가 아닙니다.',403);if(!Array.isArray(cmd.selection)||cmd.selection.length!==catalog.partSlots.length)fail('invalid-parts','파츠를 확인해 주세요.');p.gunmods??={};const r=p.gunmods[cmd.weapon]??={o:[],e:[]};cmd.selection.forEach((i,k)=>{const slot=catalog.partSlots[k],q=catalog.parts[slot]?.[i];if(!q||!catalog.partAllowed[cmd.weapon]?.[slot]?.[i])fail('invalid-parts','장착할 수 없는 파츠입니다.');const id=slot+':'+q.id;if(i&&!owns(r.o,id)){spent+=q.p;r.o.push(id);}});charge(s,spent);r.e=[...cmd.selection];break;}
  case 'buy.interior':{if(!owns(p.pent?.owned,cmd.floor))fail('not-owner','내 층이 아닙니다.',403);if(!Array.isArray(cmd.selection)||cmd.selection.length!==6)fail('invalid-interior','인테리어 선택을 확인해 주세요.');p.pent.rooms??={};const r=p.pent.rooms[cmd.floor]??={sel:[0,0,0,0,0,0],own:['','','','','','']};cmd.selection.forEach((i,k)=>{if(!Number.isInteger(i)||!catalog.pentSets[i])fail('invalid-interior','없는 인테리어입니다.');const have=String(r.own[k]||'').split(',').filter(Boolean).map(Number);if(i&&!have.includes(i)){spent+=catalog.pentItemPrices[k][i];have.push(i);r.own[k]=have.join(',');}});if(cmd.selection[0]&&cmd.selection.every(i=>i===cmd.selection[0]))spent=Math.round(spent*.8/10000)*10000;charge(s,spent);r.sel=[...cmd.selection];break;}
- case 'buy.tuning':{const a=asset(p,cmd.asset),t=tuneClean(cmd.tuning),c=paint(cmd.color);delete t.ee;if(a.r.t?.ee)t.ee=a.r.t.ee;spent=charge(s,tuningCost({t:a.r.t,c:a.r.c},{t,c},catalog.tune));a.r.t=t;a.r.c=c;result={asset:a.r};break;}
+ case 'buy.tuning':{const a=asset(p,cmd.asset);if(a.r.k==='rs_aeterna_vantorre_gt')fail('fixed-edition','VANTORRE GT는 출고 사양이 고정되어 있어요.');const t=tuneClean(cmd.tuning),c=paint(cmd.color);delete t.ee;if(a.r.t?.ee)t.ee=a.r.t.ee;spent=charge(s,tuningCost({t:a.r.t,c:a.r.c},{t,c},catalog.tune));a.r.t=t;a.r.c=c;result={asset:a.r};break;}
  case 'tune.enhance':{const a=asset(p,cmd.asset),t=tuneClean(a.r.t||{}),E=catalog.tune?.ee;if(!E)fail('invalid-command','강화를 쓸 수 없습니다.');if((t.e||0)<3)fail('enhance-locked','엔진 3단계부터 강화할 수 있어요.');const lv=t.ee||0;if(lv>=E.rate.length)fail('enhance-max','이미 최고 단계예요.');spent=charge(s,E.cost[lv]);const ok=roll(10000)<Math.round(E.rate[lv]*100);if(ok)t.ee=lv+1;a.r.t=t;result={asset:a.r,success:ok,level:t.ee||0};break;}
  case 'buy.skinbox':{const B=entry(catalog.boxes,cmd.id);const sk=skinsV2(p);if(cmd.ticket===true){sk.tickets??={};const n=sk.tickets[B.id]|0;if(n<1)fail('no-ticket','뽑기권이 없어요.',409);sk.tickets[B.id]=n-1;}else spent=charge(s,B.price);if(B.pity)sk.pity=(sk.pity||0)+1;let n=roll(1000000)/1000000,t=0;for(;t<4&&n>=B.odds[t];t++)n-=B.odds[t];let pool=catalog.skins.filter(k=>k.t===t),pity=false;if(B.pity&&sk.pity>=catalog.pity&&t!==4){pool=catalog.skins.filter(k=>k.t===4);const fresh=pool.filter(k=>!owns(sk.inv,k.id));if(fresh.length)pool=fresh;pity=true;}const win=pool[roll(pool.length)];if(win.t===4&&B.pity)sk.pity=0;const dup=owns(sk.inv,win.id),back=0;add(sk,'inv',win.id);sk.stock[win.id]=(sk.stock[win.id]|0)+1;result={skin:{id:win.id,dup,back,pity,box:B.id,count:sk.stock[win.id]}};break;}
  case 'skin.apply':{   // 스킨 입히기 (영구 · 되돌릴 수 없음)
@@ -289,6 +302,7 @@ export function applyCommand(account,cmd,catalog,{now=Date.now(),uuid=randomUUID
  case 'buy.fuel':{const a=asset(p,cmd.asset),K=entry(catalog.vehicles,a.r.k);if(!K.fuel)fail('unknown-item','주유할 수 없는 차량입니다.');const have=Number.isFinite(a.r.f)?a.r.f:K.fuel.capacity,amount=cmd.amount==='full'?K.fuel.capacity:cmd.amount;if(!Number.isFinite(amount)||amount<0)fail('invalid-fuel','주유량을 확인해 주세요.');const liters=Math.min(K.fuel.capacity-have,amount);spent=charge(s,Math.round(liters*20));a.r.f=have+liters;result={liters,cost:spent,capacity:K.fuel.capacity};break;}
  case 'pass.claim':result=passClaim(s,cmd,catalog,now,{credit,uuid});break;
  case 'pass.sync':passState(s,now);result={pass:s.pass||null};break;
+ case 'buy.baypent':case 'bay.stay':case 'bay.stay.auto':case 'bay.stay.renew':{const r=bayStayCommand(s,cmd,now,{charge,fail});spent=r.spent;result=r.result;break;}
  default:fail('unsupported-command','지금은 이용할 수 없어요.');
  }
  if(PASS_SAVED>0)passNoteDiscount(s,PASS_SAVED,now);const passXp=passAfterCommand(s,cmd,result,spent,now);if(passXp)result={...result,passXp};if(PASS_SAVED>0)result={...result,passSaved:PASS_SAVED};PASS_RATE=0;PASS_SAVED=0;

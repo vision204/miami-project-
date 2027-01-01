@@ -151,14 +151,15 @@ export function createTerrain(miami){
     }
     for(const lake of lakes){
       const edge=lakeDistance(x,z,lake);
-      if(edge>0) return {height:lake.level-12-22*smooth(0,420,edge),zone:'lake',water:lake.level};
+      if(edge>0) return {height:lake.level-12-22*smooth(0,420,edge),zone:'lake',water:lake.level,waterEdge:edge};
       if(edge>-370) height=mix(lake.level,height,smooth(0,370,-edge));
     }
     const riverDistance=Math.min(lineDistance(x,z,delta),lineDistance(x,z,eastRiver));
     if(riverDistance<48) {
       const bed=mix(3,height,.52);
-      return {height:bed-2,zone:'river',water:bed};
+      return {height:bed-2,zone:'river',water:bed,waterEdge:48-riverDistance};
     }
+    if(riverDistance<120)return {height:floodplain>.4?Math.max(.7,mix(height,5,1-smooth(65,640,riverDistance))):Math.max(.6,height),zone:floodplain>.4?'fields':'land',waterEdge:48-riverDistance};
     if(floodplain>.4 && riverDistance<520){
       return {height:Math.max(.7,mix(height,5,1-smooth(65,640,riverDistance))),zone:'fields'};
     }

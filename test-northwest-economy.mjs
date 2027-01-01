@@ -4,13 +4,13 @@ import {applyCommand,migrateAccount} from'./economy-engine.js';import {NW_HOMES,
 const catalog=JSON.parse(fs.readFileSync(new URL('./economy-catalog.json',import.meta.url))),now=Date.now();
 const seed=(cash,extra={})=>migrateAccount({save:{property:{cash,homes:[],guns:['fists'],...extra}}},catalog);
 const at=(o)=>({hp:100,speed:0,car:false,flags:0,at:now,...o});
-// 1. 집 24채가 카탈로그 맨 뒤에 같은 값 · 2대 차고로
-assert.equal(NW_HOMES.length,24);for(const h of NW_HOMES){const c=catalog.homes.find(x=>x.id===h.id);assert.ok(c,h.id);assert.equal(c.price,h.price);assert.equal(c.slots,2);}
-assert.deepEqual(catalog.homes.slice(-24).map(h=>h.id),NW_HOMES.map(h=>h.id));
+// 1. 집 104채(2026-12-31 델타 헤이븐 8채 추가)가 카탈로그 맨 뒤에 같은 값 · 같은 차고 칸으로
+assert.equal(NW_HOMES.length,104);for(const h of NW_HOMES){const c=catalog.homes.find(x=>x.id===h.id);assert.ok(c,h.id);assert.equal(c.price,h.price);assert.equal(c.slots,h.slots);}
+assert.deepEqual(catalog.homes.slice(-104).map(h=>h.id),NW_HOMES.map(h=>h.id));
 {const h=NW_HOMES[0],out=applyCommand(seed(h.price+1000),{type:'buy.home',id:h.id},catalog,{now,observation:null});assert.equal(out.account.property.cash,1000);assert.ok(out.account.property.homes.includes(h.id));
  assert.throws(()=>applyCommand(out.account,{type:'buy.home',id:h.id},catalog,{now}),e=>e.code==='already-owned');
  assert.throws(()=>applyCommand(seed(h.price-1),{type:'buy.home',id:h.id},catalog,{now}),e=>e.code==='insufficient-funds');}
-console.log('PASS northwest homes : 24 in catalog, buy charges price, owned once, poor rejected');
+console.log('PASS northwest homes : 104 in catalog, buy charges price, owned once, poor rejected');
 // 2. 낚싯대 : 미국 대륙 TIDELINE 계산대 앞에서만
 {const s=NW_ROD_SHOPS[3],ok=applyCommand(seed(10000),{type:'buy.rod',id:'starter'},catalog,{now,observation:at({x:s.cx,y:s.y,z:s.cz})});assert.ok(ok.account.property.fishing.owned.includes('starter'));
  assert.throws(()=>applyCommand(seed(10000),{type:'buy.rod',id:'starter'},catalog,{now,observation:at({x:s.cx+40,y:s.y,z:s.cz})}),e=>e.code==='fishing-shop-location');

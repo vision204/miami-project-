@@ -40,7 +40,9 @@ const PORT = process.env.PORT || 8080;
 /* 배포된 서버가 어느 버전인지 확인하는 표시.
    https://<주소>/stats 를 열어 "pvp":true 가 보이면 PvP 서버가 돌고 있는 것이다.
    안 보이면 GitHub 의 server.js 가 아직 옛 파일이거나 Render 가 재배포를 안 한 것이다. */
-const BUILD='actors-20261226-1';
+const BUILD='claude-world-20270102-1';
+// const BUILD_PREV18 = 'auvx7-20261204-1';
+// const BUILD_PREV17 = 'auvex-auth-20261203-1';
 // const BUILD_PREV16 = 'face-20261121-2';   // 2026-11-21 23:30 : 확인 필요 주문 10분 정리(만료 → FAILED · 1회 구매 자리 풀기 / 승인 완료 → 지급), 결제 안 된 주문은 내역에서 숨김
 // const BUILD_PREV15 = 'face-20261121-1';   // 2026-11-21 : 옷장 애니풍 표정 구매 buy.face · 한정판 SVR-67 가격 15,000원 · 실결제 승인 멈춤 진단(토스 거절 사유 기록 · 일시 오류 자동 재승인 · 확정 거절은 FAILED)
 // const BUILD_PREV14 = 'nwgolf-20261120-1';
@@ -518,6 +520,11 @@ wss.on('connection', (ws, req) => {
     } else if (m.t === 'name'){
       peer.name = sanitizeName(m.name);
       broadcast(room, { t: 'join', id: peer.id, name: peer.name }, peer.id);
+    } else if(m.t==='fist_dodge'){
+      const target=room.get(num(m.id,0,1e9)|0);
+      if(!target||sports.protected(peer)||sports.protected(target)||economy.heistProtected(peer.uid)||
+         economy.heistProtected(target.uid)||speedRacing.protected(peer)||speedRacing.protected(target))return;
+      combat.startFistDodge(peer,target,now);
     } else if (m.t === 'hit'){
       if (flares.wasDiverted(peer, m.shot, now)) return;
       /* Server validates authenticated weapon ownership, range/cadence and canonical damage. */

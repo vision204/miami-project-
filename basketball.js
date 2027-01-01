@@ -4,8 +4,8 @@ const {COURTS, slots, world, startRound, action, tickRound, jumpHeight} = (() =>
 // Shared school coordinates and server-authoritative half-court rules.
 const co=.06440653886256534, si=-.9979237434552526;
 const COURTS=[0,1].map(i=>({id:'basket-'+i,u:-82,v:27.5+i*18,y:3.4545294134080975,rot:Math.atan2(si,co)}));
-function world(c,x,z,y=0){const u=c.u+x,v=c.v+z;return[-2942.08+u*co-v*si,c.y+y,-2593.26+u*si+v*co];}
-function local(c,p){const dx=p[0]+2942.08,dz=p[2]+2593.26;return[dx*co+dz*si-c.u,-dx*si+dz*co-c.v];}
+function world(c,x,z,y=0){const u=c.u+x,v=c.v+z;return[-1960+u*co-v*si,c.y+y,-4030+u*si+v*co];}
+function local(c,p){const dx=p[0]+1960,dz=p[2]+4030;return[dx*co+dz*si-c.u,-dx*si+dz*co-c.v];}
 const slots=c=>[world(c,-4,-3),world(c,-4,0),world(c,-4,5)];
 const RIM=[.59,3.05,0], ARC=6.75;
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
